@@ -215,16 +215,17 @@ public class GatewayService {
   public SyncResultResponse syncActiveGateway(String ownerSub) {
     MerchantUser user = loadUser(ownerSub);
     String activeMerchantId = user.getActiveMerchantId();
-    if (Transaction.DEFAULT_DEMO_MERCHANT_ID.equalsIgnoreCase(activeMerchantId)) {
-      long count = txRepo.countByMerchantId(Transaction.DEFAULT_DEMO_MERCHANT_ID);
+    if (Transaction.DEFAULT_DEMO_MERCHANT_ID.equalsIgnoreCase(activeMerchantId)
+        || activeMerchantId.startsWith("USER_")) {
+      long count = txRepo.countByMerchantId(activeMerchantId);
       return new SyncResultResponse(
           activeMerchantId,
-          "DEMO_STORE",
+          "PERSONAL_WORKSPACE",
           (int) count,
           0,
           (int) count,
           LocalDateTime.now(),
-          "Demo Store dataset is active (" + count + " transactions). Connect a gateway to sync live IDs.");
+          "Personal workspace active (" + count + " imported transactions). Upload a PDF/CSV statement or connect Razorpay (admin).");
     }
 
     GatewayConnection connection = connectionRepo
@@ -267,7 +268,17 @@ public class GatewayService {
         : targetMerchantId.trim();
 
     if (Transaction.DEFAULT_DEMO_MERCHANT_ID.equalsIgnoreCase(target)) {
-      user.switchActiveMerchant(Transaction.DEFAULT_DEMO_MERCHANT_ID, "Metro Stores");
+      user.switchActiveMerchant(Transaction.DEFAULT_DEMO_MERCHANT_ID, user.getFullName());
+      userRepo.save(user);
+      return;
+    }
+
+    if (target.startsWith("USER_")) {
+      String ownPrivateId = AuthService.privateWorkspaceId(ownerSub);
+      if (!ownPrivateId.equals(target) && !target.equals(user.getActiveMerchantId())) {
+        throw new AccessDeniedException("Cannot switch into another user's private workspace.");
+      }
+      user.switchActiveMerchant(target, user.getFullName());
       userRepo.save(user);
       return;
     }

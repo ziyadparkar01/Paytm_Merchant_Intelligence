@@ -20,8 +20,8 @@
       </div>
 
       <p class="login-copy">
-        Understand your payment mix, monitor failed transactions, reconcile settlements,
-        and ask your AI Merchant Assistant backed by verified database metrics.
+        Analyze your payment mix, track failed transactions, reconcile settlements,
+        and explore your statements interactively.
       </p>
 
       <div id="googleBtnWrap" class="google-btn-wrap">
@@ -31,19 +31,14 @@
         </div>
         <div id="googleSetupHint" class="setup-hint hidden">
           <strong>Google Sign-In not configured yet</strong>
-          <span>Set <code>GOOGLE_CLIENT_ID</code> on your backend to activate live Google OAuth.</span>
+          <span>Set <code>GOOGLE_CLIENT_ID</code> on your backend to activate Google OAuth.</span>
         </div>
       </div>
-
-      <div id="demoDivider" class="login-divider hidden"><span>or</span></div>
-      <button id="demoLoginBtn" class="btn-demo hidden" type="button">
-        Continue as Demo Merchant (Local Preview)
-      </button>
 
       <div id="authStatus" class="auth-status hidden"></div>
 
       <div class="login-footer">
-        Protected with Google Identity Services &amp; signed backend JWT sessions
+        Sign in with Google to access your private workspace
       </div>
     </div>
   </div>
@@ -54,10 +49,10 @@
     <div class="merchant">
       <div class="merchant-profile">
         <img id="userAvatar" class="user-avatar hidden" alt="User avatar">
-        <div id="userInitials" class="user-initials">MS</div>
+        <div id="userInitials" class="user-initials">W</div>
         <div class="merchant-meta">
-          <strong id="userName">Metro Stores</strong>
-          <small id="userEmail">Signed-in merchant</small>
+          <strong id="userName">Workspace</strong>
+          <small id="userEmail">Signed-in account</small>
         </div>
       </div>
       <button id="logoutBtn" class="btn-logout" type="button">Sign out</button>
@@ -87,7 +82,7 @@
     <div class="view-section active-view" data-view="overview">
     <section class="welcome">
       <div>
-        <h2>Good to see you, <span id="welcomeMerchantName">Metro Stores</span></h2>
+        <h2>Good to see you, <span id="welcomeMerchantName">there</span></h2>
         <p>Payment mix performance, transaction health, and live statement analytics.</p>
       </div>
       <div class="welcome-actions">
@@ -167,10 +162,10 @@
 
     <div class="overview-ai-teaser">
       <div>
-        <strong>&#10024; AI Financial Summary &amp; Table Explorer</strong>
-        <span>Open your dedicated AI Studio for instant Sent vs. Received digests, highlighted lookups, and formatted tables.</span>
+        <strong>&#10024; Financial Summary &amp; Transaction Chat</strong>
+        <span>Categorize your expenses, filter amounts or months, and query any counterparty directly from your statements.</span>
       </div>
-      <button type="button" data-view-target="ai-studio">Open AI Summary &amp; Chat &rarr;</button>
+      <button type="button" data-view-target="ai-studio">Open Assistant &rarr;</button>
     </div>
     </div>
 
@@ -452,11 +447,12 @@
     <section class="panel" id="assistant">
       <div class="panel-head">
         <div>
-          <small>DEDICATED AI WORKSPACE</small>
-          <h3>AI Executive Summary &amp; Interactive Analyst</h3>
+          <small>FINANCIAL INSIGHTS</small>
+          <h3>Summary &amp; Transaction Assistant</h3>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <button id="refreshAiSummaryBtn" class="btn-secondary" type="button">&#8635; Refresh AI Summary</button>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span id="aiDatasetBadge" class="badge badge-neutral">0 txns loaded</span>
+          <button id="refreshAiSummaryBtn" class="btn-secondary" type="button">&#8635; Refresh Summary</button>
           <span id="assistantMode" class="badge badge-neutral">READY</span>
         </div>
       </div>
@@ -465,11 +461,11 @@
         <article class="ai-summary-card" id="aiSummaryPanel">
           <div class="panel-head" style="margin-bottom:10px;">
             <div>
-              <small>AUTO DIGEST</small>
-              <h4 style="margin:2px 0 0;">AI Executive Summary</h4>
+              <small>WORKSPACE OVERVIEW</small>
+              <h4 style="margin:2px 0 0;">Account Summary</h4>
             </div>
           </div>
-          <div id="aiSummaryAnswer" class="ai-msg-text">Generating verified workspace summary...</div>
+          <div id="aiSummaryAnswer" class="ai-msg-text">Loading summary...</div>
           <div id="aiSummaryFacts" class="facts-strip"></div>
           <div id="aiSummaryTableWrap"></div>
         </article>
@@ -477,43 +473,42 @@
         <article class="ai-chat-card" id="aiChatPanel">
           <div class="panel-head" style="margin-bottom:8px;">
             <div>
-              <small>ASK ANYTHING ABOUT YOUR DATA</small>
-              <h4 style="margin:2px 0 0;">Interactive AI Chat (Tables &amp; Highlights)</h4>
+              <small>ASK YOUR DATA</small>
+              <h4 style="margin:2px 0 0;">Interactive Transaction Chat</h4>
             </div>
             <button id="clearAiChatBtn" class="btn-secondary" type="button">Clear Chat</button>
           </div>
           <div id="aiChatThread" class="ai-chat-thread">
             <div class="ai-msg-bot">
               <div class="ai-msg-meta">
-                <strong>AI Financial Analyst</strong>
-                <span>VERIFIED DB ENGINE</span>
+                <strong>Assistant</strong>
+                <span>Live Data</span>
               </div>
               <div class="ai-msg-text">
-                Ask me about any person, store, month, or cash flow—I highlight exact matches and render a structured table automatically.
+                Ask about spending by category, any person or shop, amount thresholds (e.g. above 500 or under 200), date windows, or monthly totals.
               </div>
             </div>
           </div>
           <div class="chips" style="margin-bottom:10px;">
             <button class="chip" type="button">How much did I spend vs receive?</button>
             <button class="chip" type="button">Categorize my expenses</button>
-            <button class="chip" type="button">Give me advice to save money</button>
-            <button class="chip" type="button">Who did I pay the most?</button>
+            <button class="chip" type="button">How much did I spend on food?</button>
+            <button class="chip" type="button">Show payments above 500</button>
+            <button class="chip" type="button">Top 5 expenses</button>
             <button class="chip" type="button">Who sent me the most money?</button>
             <button class="chip" type="button">Show monthly breakdown</button>
-            <button class="chip" type="button">What was my largest transaction?</button>
-            <button class="chip" type="button">Which day had the highest value?</button>
+            <button class="chip" type="button">How can I reduce spending?</button>
           </div>
           <form id="askForm">
-            <input id="question" maxlength="500" placeholder="Try: 'How much did I pay Dominos?', 'October spending', or 'Top recipients'..." required>
-            <button type="submit">Ask AI &rarr;</button>
+            <input id="question" maxlength="500" placeholder="Ask anything: 'food expenses', 'Dominos above 200', 'last 7 days', 'top 5 receipts'..." required>
+            <button type="submit">Send &rarr;</button>
           </form>
-          <small id="assistantDisclaimer" class="muted" style="display:block;margin-top:8px;">Backend-verified metrics from your active workspace.</small>
         </article>
       </div>
     </section>
     </div>
 
-    <footer>Independent concept prototype &middot; Not an official Paytm product</footer>
+    <footer>Merchant Intelligence &middot; Private Payment &amp; Statement Analytics</footer>
   </main>
   </div>
 

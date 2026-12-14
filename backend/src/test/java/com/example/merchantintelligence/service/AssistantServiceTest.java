@@ -201,9 +201,21 @@ class AssistantServiceTest {
 
     AssistantResponse coaching = assistantService.ask(gpayMid, "Give me advice to save money");
     assertThat(coaching.answer())
-        .contains("Trained Spending Coach")
         .contains("Food & Dining")
+        .contains("₹450.00")
         .contains("₹90.00");
+
+    AssistantResponse foodOnly = assistantService.ask(gpayMid, "How much did I spend on food?");
+    assertThat(foodOnly.answer()).contains("Food & Dining").contains("₹450.00").contains("Dominos Pizza");
+    assertThat(foodOnly.table()).isNotNull();
+
+    AssistantResponse highPayments = assistantService.ask(gpayMid, "Show payments above 1000");
+    assertThat(highPayments.answer()).contains("₹2500.00");
+    assertThat(highPayments.table()).isNotNull();
+    assertThat(highPayments.table().rows()).hasSize(1);
+
+    AssistantResponse smallest = assistantService.ask(gpayMid, "What is my smallest payment?");
+    assertThat(smallest.answer()).contains("₹450.00").contains("Dominos Pizza");
 
     AssistantResponse followUp = assistantService.ask(
         gpayMid,
@@ -212,6 +224,13 @@ class AssistantServiceTest {
     );
     assertThat(followUp.answer()).contains("Dominos Pizza").contains("₹450.00");
     assertThat(followUp.table()).isNotNull();
+
+    AssistantResponse followUpUnder = assistantService.ask(
+        gpayMid,
+        "Under 500?",
+        List.of(new ChatTurn("user", "How much did I pay Dominos?"))
+    );
+    assertThat(followUpUnder.answer()).contains("Dominos Pizza").contains("₹450.00");
 
     when(llmClient.isConfigured()).thenReturn(true);
     when(llmClient.generateGroundedAnswer(anyString(), anyList(), anyString()))

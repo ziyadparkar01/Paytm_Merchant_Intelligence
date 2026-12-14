@@ -9,12 +9,16 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * JPA repository for querying, filtering, and aggregating merchant transactions in MySQL/TiDB.
  */
 public interface TransactionRepository
     extends JpaRepository<Transaction, Long>, JpaSpecificationExecutor<Transaction> {
+
+  @Transactional
+  long deleteByMerchantId(String merchantId);
 
   List<Transaction> findAllByOrderByTransactionTimeDesc();
 

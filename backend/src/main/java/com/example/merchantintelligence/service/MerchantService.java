@@ -254,7 +254,7 @@ public class MerchantService {
     DashboardResponse d = dashboard();
 
     if (q.contains("fail")) {
-      return "There are " + d.failedTransactions() + " failed transactions in this demo dataset.";
+      return "There are " + d.failedTransactions() + " failed transactions in this workspace.";
     }
     if (q.contains("success rate")) {
       return "The transaction success rate is " + d.successRate() + "%.";
@@ -272,7 +272,7 @@ public class MerchantService {
       return "Successful payment value recorded today is " + money(total) + ".";
     }
     if (q.contains("total") || q.contains("received") || q.contains("revenue")) {
-      return "Total successful transaction value in this demo dataset is "
+      return "Total successful transaction value in this workspace is "
           + money(d.totalTransactionValue()) + ".";
     }
     return "Try asking about today's amount, total received, failed transactions, success rate or payment methods.";

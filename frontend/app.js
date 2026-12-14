@@ -24,6 +24,8 @@ let latestReconciliation = null;
 let liveEventSource = null;
 let autoSwitchedFromDemo = false;
 let aiChatHistory = [];
+const renderedTablesRegistry = new Map();
+let tableCounter = 0;
 
 function loadStoredSession() {
   try {
@@ -84,19 +86,19 @@ function applyUserProfile(user) {
   const emailEl = document.getElementById("userEmail");
   const avatarEl = document.getElementById("userAvatar");
   const initialsEl = document.getElementById("userInitials");
-  const activeMerchant = user.activeMerchantId || "DEMO_STORE";
+  const activeMerchant = user.activeMerchantId || "PERSONAL";
 
-  nameEl.textContent = user.fullName || user.merchantName || "Metro Stores";
+  nameEl.textContent = user.fullName || user.merchantName || "Workspace";
   emailEl.textContent = user.email || "";
   initialsEl.textContent = initialsFor(user.fullName || user.merchantName);
 
   const badgeEl = document.getElementById("activeMerchantBadge");
   if (badgeEl) {
-    badgeEl.textContent = `MERCHANT: ${activeMerchant}`;
+    badgeEl.textContent = `WORKSPACE: ${activeMerchant}`;
   }
   const welcomeNameEl = document.getElementById("welcomeMerchantName");
   if (welcomeNameEl) {
-    welcomeNameEl.textContent = user.merchantName || "Metro Stores";
+    welcomeNameEl.textContent = user.merchantName || user.fullName || "there";
   }
 
   if (user.pictureUrl) {
@@ -235,21 +237,6 @@ function renderGoogleSignInButton(clientId, retries = 20) {
     showAuthError(
       "Google Sign-In script was blocked or failed to load. If using Brave or an ad blocker, allow Google scripts for this site and refresh."
     );
-  }
-}
-
-async function handleDemoLogin() {
-  clearAuthError();
-  try {
-    const auth = await apiRequest("/auth/demo", {
-      method: "POST",
-      skipAuthHeader: true,
-    });
-    saveSession(auth);
-    showWorkspace(auth.user);
-    await loadDashboard();
-  } catch (err) {
-    showAuthError(`Demo sign-in failed: ${err.message}`);
   }
 }
 
@@ -756,7 +743,7 @@ async function loadGateways() {
     heading.textContent = "Upload Your Transaction History (PDF)";
   }
 
-  const activeMerchant = state.session?.user?.activeMerchantId || "DEMO_STORE";
+  const activeMerchant = state.session?.user?.activeMerchantId || "PERSONAL";
 
   const envBox = document.getElementById("envRazorpayBox");
   const envLabel = document.getElementById("envRazorpayKeyLabel");
@@ -784,7 +771,7 @@ async function loadGateways() {
 
   const options = [];
   if (connections.length === 0 || activeMerchant === "DEMO_STORE" || activeMerchant.startsWith("USER_")) {
-    const fallbackVal = activeMerchant.startsWith("USER_") ? activeMerchant : "DEMO_STORE";
+    const fallbackVal = activeMerchant.startsWith("USER_") ? activeMerchant : "PERSONAL";
     options.push(`<option value="${escapeHtml(fallbackVal)}">Personal Workspace (PDF Upload)</option>`);
   }
   connections.forEach((conn) => {
@@ -943,6 +930,13 @@ async function loadDashboard() {
       emptyBanner.classList.toggle("hidden", Number(dashboard.totalTransactions || 0) > 0);
     }
 
+    const aiDatasetBadge = document.getElementById("aiDatasetBadge");
+    if (aiDatasetBadge) {
+      const count = Number(dashboard.totalTransactions || 0);
+      aiDatasetBadge.textContent = `${count} txns loaded`;
+      aiDatasetBadge.className = count > 0 ? "badge badge-success" : "badge badge-neutral";
+    }
+
     document.getElementById("topMethod").textContent = `Leading method: ${insights.topPaymentMethod}`;
     document.getElementById("insightText").textContent = insights.message;
 
@@ -1008,10 +1002,36 @@ function highlightTermsHtml(rawText, terms) {
   return html.replace(pattern, '<mark class="ai-mark">$1</mark>');
 }
 
+function exportChatTableCsv(tableId) {
+  const table = renderedTablesRegistry.get(String(tableId));
+  if (!table || !Array.isArray(table.columns) || !Array.isArray(table.rows)) return;
+  const csvEscape = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [
+    table.columns.map(csvEscape).join(","),
+    ...table.rows.map((r) => r.map(csvEscape).join(",")),
+  ];
+  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const slug = String(table.title || "transactions")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  a.href = url;
+  a.download = `${slug || "export"}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 function renderAssistantTableHtml(table, highlights) {
   if (!table || !Array.isArray(table.columns) || !Array.isArray(table.rows) || table.rows.length === 0) {
     return "";
   }
+  const tableId = ++tableCounter;
+  renderedTablesRegistry.set(String(tableId), table);
+
   const headHtml = table.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join("");
   const rowsHtml = table.rows
     .map((row) => {
@@ -1024,7 +1044,10 @@ function renderAssistantTableHtml(table, highlights) {
 
   return `
     <div class="ai-table-wrap">
-      <div class="ai-table-title">${escapeHtml(table.title || "Structured Breakdown")}</div>
+      <div class="ai-table-head">
+        <span class="ai-table-title">${escapeHtml(table.title || "Breakdown")}</span>
+        <button type="button" class="ai-export-csv-btn" data-table-id="${tableId}">Export CSV</button>
+      </div>
       <div class="scroll">
         <table class="ai-data-table">
           <thead><tr>${headHtml}</tr></thead>
@@ -1032,6 +1055,24 @@ function renderAssistantTableHtml(table, highlights) {
         </table>
       </div>
     </div>`;
+}
+
+function wireTableAndCopyButtons(containerEl, answerText) {
+  containerEl.querySelectorAll(".ai-export-csv-btn").forEach((btn) => {
+    btn.addEventListener("click", () => exportChatTableCsv(btn.dataset.tableId));
+  });
+  const copyBtn = containerEl.querySelector(".ai-copy-btn");
+  if (copyBtn && answerText) {
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(answerText);
+        copyBtn.textContent = "Copied";
+        setTimeout(() => { copyBtn.textContent = "Copy"; }, 1200);
+      } catch {
+        // Clipboard permission unavailable
+      }
+    });
+  }
 }
 
 async function loadAiSummary() {
@@ -1047,8 +1088,9 @@ async function loadAiSummary() {
       .map((fact) => `<span class="fact-pill">${escapeHtml(fact)}</span>`)
       .join("");
     tableWrap.innerHTML = renderAssistantTableHtml(summary.table, summary.highlights);
+    wireTableAndCopyButtons(tableWrap, summary.answer);
   } catch (err) {
-    answerEl.textContent = `Could not generate AI summary: ${err.message}`;
+    answerEl.textContent = `Could not load summary: ${err.message}`;
   }
 }
 
@@ -1056,7 +1098,6 @@ async function handleAssistantSubmit(event) {
   event.preventDefault();
   const threadEl = document.getElementById("aiChatThread");
   const modeEl = document.getElementById("assistantMode");
-  const disclaimerEl = document.getElementById("assistantDisclaimer");
   const inputEl = document.getElementById("question");
   const question = inputEl.value.trim();
   if (!question) return;
@@ -1070,8 +1111,8 @@ async function handleAssistantSubmit(event) {
   const botBubble = document.createElement("div");
   botBubble.className = "ai-msg-bot";
   botBubble.innerHTML = `
-    <div class="ai-msg-meta"><strong>AI Financial Analyst</strong><span>Querying verified data...</span></div>
-    <div class="ai-msg-text">Analyzing your workspace records...</div>`;
+    <div class="ai-msg-meta"><strong>Assistant</strong><span>Searching...</span></div>
+    <div class="typing-dots"><span></span><span></span><span></span></div>`;
   threadEl.appendChild(botBubble);
   threadEl.scrollTop = threadEl.scrollHeight;
 
@@ -1087,7 +1128,8 @@ async function handleAssistantSubmit(event) {
     if (aiChatHistory.length > 10) {
       aiChatHistory = aiChatHistory.slice(-10);
     }
-    modeEl.textContent = result.mode;
+    const modeLabel = result.mode === "LLM_GROUNDED" ? "LLM + Workspace Data" : "Live Workspace";
+    modeEl.textContent = modeLabel;
     modeEl.className =
       result.mode === "LLM_GROUNDED" ? "badge badge-success" : "badge badge-neutral";
 
@@ -1103,31 +1145,32 @@ async function handleAssistantSubmit(event) {
 
     botBubble.innerHTML = `
       <div class="ai-msg-meta">
-        <strong>AI Financial Analyst</strong>
-        <span>${escapeHtml(result.mode)}</span>
+        <strong>Assistant</strong>
+        <div class="ai-msg-actions">
+          <span>${escapeHtml(modeLabel)}</span>
+          <button type="button" class="ai-copy-btn">Copy</button>
+        </div>
       </div>
       <div class="ai-msg-text">${highlightTermsHtml(result.answer, result.highlights)}</div>
       <div class="facts-strip">${factsHtml}</div>
       ${tableHtml}
       ${followUpsHtml}`;
 
+    wireTableAndCopyButtons(botBubble, result.answer);
     botBubble.querySelectorAll(".ai-followup-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.getElementById("question").value = btn.textContent;
         document.getElementById("askForm").requestSubmit();
       });
     });
-
-    if (result.disclaimer) {
-      disclaimerEl.textContent = result.disclaimer;
-    }
     threadEl.scrollTop = threadEl.scrollHeight;
+    inputEl.focus();
   } catch (err) {
     modeEl.textContent = "ERROR";
     modeEl.className = "badge badge-failed";
     botBubble.innerHTML = `
-      <div class="ai-msg-meta"><strong>AI Financial Analyst</strong><span>ERROR</span></div>
-      <div class="ai-msg-text">Assistant error: ${escapeHtml(err.message)}</div>`;
+      <div class="ai-msg-meta"><strong>Assistant</strong><span>ERROR</span></div>
+      <div class="ai-msg-text">Could not answer right now: ${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -1141,7 +1184,6 @@ function resetAllFilters() {
   loadTransactions();
 }
 
-document.getElementById("demoLoginBtn").addEventListener("click", handleDemoLogin);
 document.getElementById("logoutBtn").addEventListener("click", handleLogout);
 
 document.getElementById("refresh").addEventListener("click", loadDashboard);
@@ -1150,8 +1192,8 @@ document.getElementById("clearAiChatBtn").addEventListener("click", () => {
   aiChatHistory = [];
   document.getElementById("aiChatThread").innerHTML = `
     <div class="ai-msg-bot">
-      <div class="ai-msg-meta"><strong>AI Financial Analyst</strong><span>VERIFIED DB ENGINE</span></div>
-      <div class="ai-msg-text">Chat cleared. Ask me about spending vs receipts, any person or shop, monthly breakdown, or largest payments.</div>
+      <div class="ai-msg-meta"><strong>Assistant</strong><span>Live Data</span></div>
+      <div class="ai-msg-text">Chat cleared. Ask about spending by category, any person or shop, amount filters, or monthly totals.</div>
     </div>`;
 });
 
@@ -1316,16 +1358,6 @@ async function initializeApp() {
       renderGoogleSignInButton(clientId);
     } else if (!preconfiguredClientId) {
       setupHint.classList.remove("hidden");
-    }
-
-    const demoBtn = document.getElementById("demoLoginBtn");
-    const demoDivider = document.getElementById("demoDivider");
-    if (config.demoLoginEnabled) {
-      demoBtn.classList.remove("hidden");
-      demoDivider.classList.remove("hidden");
-    } else {
-      demoBtn.classList.add("hidden");
-      demoDivider.classList.add("hidden");
     }
   } catch (err) {
     setWarmupStatus("Backend server unreachable — click Retry or wait a moment.");

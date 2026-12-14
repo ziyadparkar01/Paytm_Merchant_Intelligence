@@ -9,9 +9,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.example.merchantintelligence.model.MerchantUser;
+import com.example.merchantintelligence.model.Transaction;
 import com.example.merchantintelligence.repository.MerchantUserRepository;
+import com.example.merchantintelligence.repository.TransactionRepository;
 import com.example.merchantintelligence.security.JwtSessionService;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,6 +37,9 @@ class ApiControllerTest {
   private MerchantUserRepository userRepository;
 
   @Autowired
+  private TransactionRepository txRepository;
+
+  @Autowired
   private JwtSessionService jwtSessionService;
 
   private String authHeader;
@@ -40,6 +47,42 @@ class ApiControllerTest {
   @BeforeEach
   void setUpAuth() {
     LocalDateTime now = LocalDateTime.now();
+    if (txRepository.countByMerchantId(Transaction.DEFAULT_DEMO_MERCHANT_ID) == 0) {
+      String mid = Transaction.DEFAULT_DEMO_MERCHANT_ID;
+      txRepository.saveAll(List.of(
+          new Transaction(mid, "PMI-0001", "Aarav Traders", "UPI", "PAYTM_UPI_QR",
+              new BigDecimal("2500.00"), BigDecimal.ZERO, new BigDecimal("2500.00"),
+              "SUCCESS", null, "SETTLED", "SET-101", now.minusDays(2), now.minusDays(1)),
+          new Transaction(mid, "PMI-0002", "Neha Boutique", "CARD", "CREDIT_CARD",
+              new BigDecimal("4200.00"), new BigDecimal("77.70"), new BigDecimal("4050.00"),
+              "SUCCESS", null, "DISCREPANCY", "SET-101", now.minusDays(3), now.minusDays(2)),
+          new Transaction(mid, "PMI-0003", "Rohan Electronics", "CARD", "CREDIT_CARD",
+              new BigDecimal("1800.00"), BigDecimal.ZERO, BigDecimal.ZERO,
+              "FAILED", "BANK_TIMEOUT", "NOT_APPLICABLE", null, now.minusDays(1), null),
+          new Transaction(mid, "PMI-0004", "Priya Mart", "UPI", "PAYTM_SOUNDBOX_UPI",
+              new BigDecimal("850.00"), BigDecimal.ZERO, new BigDecimal("850.00"),
+              "SUCCESS", null, "PENDING_SETTLEMENT", null, now, null),
+          new Transaction(mid, "PMI-0005", "Kiran Pharmacy", "NETBANKING", "NETBANKING",
+              new BigDecimal("3100.00"), new BigDecimal("43.40"), new BigDecimal("3056.60"),
+              "SUCCESS", null, "UNMATCHED", null, now.minusDays(5), null),
+          new Transaction(mid, "PMI-0006", "Vikram Hardware", "CARD", "DEBIT_CARD",
+              new BigDecimal("1250.00"), BigDecimal.ZERO, BigDecimal.ZERO,
+              "FAILED", "ISSUER_DECLINED", "NOT_APPLICABLE", null, now.minusDays(8), null),
+          new Transaction(mid, "PMI-0007", "Ananya Cafe", "WALLET", "PAYTM_WALLET",
+              new BigDecimal("640.00"), new BigDecimal("5.44"), new BigDecimal("634.56"),
+              "SUCCESS", null, "SETTLED", "SET-102", now.minusDays(10), now.minusDays(9)),
+          new Transaction(mid, "PMI-0008", "Suresh Textiles", "UPI", "OTHER_UPI",
+              new BigDecimal("1950.00"), BigDecimal.ZERO, new BigDecimal("1950.00"),
+              "SUCCESS", null, "SETTLED", "SET-103", now.minusDays(14), now.minusDays(13)),
+          new Transaction(mid, "PMI-0009", "Meera Organics", "CARD", "CREDIT_CARD",
+              new BigDecimal("3600.00"), new BigDecimal("66.60"), new BigDecimal("3533.40"),
+              "SUCCESS", null, "SETTLED", "SET-104", now.minusDays(22), now.minusDays(21)),
+          new Transaction(mid, "PMI-0010", "Kabir Stationery", "UPI", "PAYTM_UPI_QR",
+              new BigDecimal("480.00"), BigDecimal.ZERO, new BigDecimal("480.00"),
+              "SUCCESS", null, "SETTLED", "SET-105", now.minusDays(28), now.minusDays(27))
+      ));
+    }
+
     MerchantUser user = userRepository.findByGoogleSub("TEST-GOOGLE-SUB")
         .orElseGet(() -> userRepository.save(new MerchantUser(
             "TEST-GOOGLE-SUB",
@@ -90,7 +133,7 @@ class ApiControllerTest {
   void dashboardAndFilteredTransactionsReturnSeededDtoPayloads() throws Exception {
     mockMvc.perform(get("/api/dashboard").header("Authorization", authHeader))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.totalTransactions").value(180))
+        .andExpect(jsonPath("$.totalTransactions").value(10))
         .andExpect(jsonPath("$.totalTransactionValue").value(greaterThan(0.0)));
 
     mockMvc.perform(get("/api/transactions")

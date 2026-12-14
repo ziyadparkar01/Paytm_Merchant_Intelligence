@@ -139,18 +139,14 @@ public class AuthService {
   }
 
   public boolean isDemoLoginEnabled() {
-    if (explicitDemoLoginFlag != null) {
-      return explicitDemoLoginFlag;
-    }
-    // Allow local demo preview automatically only until a real Google Client ID is configured.
-    return !isGoogleEnabled();
+    return Boolean.TRUE.equals(explicitDemoLoginFlag);
   }
 
   private boolean isAdminEmail(String email) {
     return !adminEmail.isBlank() && email != null && adminEmail.equalsIgnoreCase(email.trim());
   }
 
-  private String privateWorkspaceId(String subject) {
+  public static String privateWorkspaceId(String subject) {
     try {
       byte[] hash = MessageDigest.getInstance("SHA-256")
           .digest(subject.getBytes(StandardCharsets.UTF_8));
