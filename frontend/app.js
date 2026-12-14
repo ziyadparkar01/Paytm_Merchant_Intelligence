@@ -739,17 +739,17 @@ async function loadGateways() {
   syncBtn.classList.toggle("hidden", !isAdmin);
   switcher.classList.toggle("hidden", !isAdmin);
 
-  const navLink = document.getElementById("navSourcesLink");
+  const navTextEl = document.getElementById("navSourcesText");
   const sideNote = document.getElementById("sidebarEnvNote");
   const eyebrow = document.getElementById("sourcesEyebrow");
   const heading = document.getElementById("sourcesHeading");
   if (isAdmin) {
-    navLink.textContent = "Razorpay & PDF";
+    if (navTextEl) navTextEl.textContent = "Razorpay & PDF";
     sideNote.innerHTML = "&#9679; Admin · Razorpay + PDF";
     eyebrow.textContent = "ADMIN PORTAL & STATEMENT IMPORT";
     heading.textContent = "Razorpay History Sync & PDF Statement Upload";
   } else {
-    navLink.textContent = "Import PDF";
+    if (navTextEl) navTextEl.textContent = "Import PDF";
     sideNote.innerHTML = "&#9679; Private PDF workspace";
     eyebrow.textContent = "STATEMENT IMPORT";
     heading.textContent = "Upload Your Transaction History (PDF)";
@@ -950,44 +950,175 @@ async function loadDashboard() {
     renderReconciliation(reconciliation);
     await loadGateways();
     await loadTransactions();
+    await loadAiSummary();
   } catch (err) {
-    document.getElementById("answer").textContent =
-      `Could not load backend. Start Spring Boot and MySQL. ${err.message}`;
+    const summaryEl = document.getElementById("aiSummaryAnswer");
+    if (summaryEl) {
+      summaryEl.textContent = `Could not load backend data: ${err.message}`;
+    }
+  }
+}
+
+const VIEW_META = {
+  overview: { eyebrow: "MERCHANT WORKSPACE", title: "Overview" },
+  sources: { eyebrow: "DATA SOURCES", title: "Import PDF & Connections" },
+  analytics: { eyebrow: "INTELLIGENCE", title: "Smart Analytics & Reconciliation" },
+  transactions: { eyebrow: "EXPLORER", title: "Transactions" },
+  "ai-studio": { eyebrow: "AI FINANCIAL STUDIO", title: "AI Summary & Interactive Chat" },
+};
+
+function activateView(viewName) {
+  const targetView = VIEW_META[viewName] ? viewName : "overview";
+  document.querySelectorAll(".view-section").forEach((sec) => {
+    sec.classList.toggle("active-view", sec.dataset.view === targetView);
+  });
+  document.querySelectorAll("#sidebarNav a[data-view-target]").forEach((link) => {
+    link.classList.toggle("active", link.dataset.viewTarget === targetView);
+  });
+
+  const meta = VIEW_META[targetView];
+  const eyebrowEl = document.getElementById("pageViewEyebrow");
+  const titleEl = document.getElementById("pageViewTitle");
+  if (eyebrowEl) eyebrowEl.textContent = meta.eyebrow;
+  if (titleEl) titleEl.textContent = meta.title;
+
+  if (window.location.hash !== `#${targetView}`) {
+    history.replaceState(null, "", `#${targetView}`);
+  }
+  if (targetView === "overview") {
+    salesChart?.resize();
+    mixChart?.resize();
+  }
+}
+
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function highlightTermsHtml(rawText, terms) {
+  let html = escapeHtml(rawText || "");
+  const cleanTerms = [...new Set((terms || []).map((t) => String(t || "").trim()).filter((t) => t.length >= 2))]
+    .sort((a, b) => b.length - a.length);
+  if (cleanTerms.length === 0) {
+    return html;
+  }
+  const pattern = new RegExp(`(${cleanTerms.map((t) => escapeRegex(escapeHtml(t))).join("|")})`, "gi");
+  return html.replace(pattern, '<mark class="ai-mark">$1</mark>');
+}
+
+function renderAssistantTableHtml(table, highlights) {
+  if (!table || !Array.isArray(table.columns) || !Array.isArray(table.rows) || table.rows.length === 0) {
+    return "";
+  }
+  const headHtml = table.columns.map((c) => `<th>${escapeHtml(c)}</th>`).join("");
+  const rowsHtml = table.rows
+    .map((row) => {
+      const cells = row
+        .map((cell) => `<td>${highlightTermsHtml(cell, highlights)}</td>`)
+        .join("");
+      return `<tr>${cells}</tr>`;
+    })
+    .join("");
+
+  return `
+    <div class="ai-table-wrap">
+      <div class="ai-table-title">${escapeHtml(table.title || "Structured Breakdown")}</div>
+      <div class="scroll">
+        <table class="ai-data-table">
+          <thead><tr>${headHtml}</tr></thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+async function loadAiSummary() {
+  const answerEl = document.getElementById("aiSummaryAnswer");
+  const factsEl = document.getElementById("aiSummaryFacts");
+  const tableWrap = document.getElementById("aiSummaryTableWrap");
+  if (!answerEl) return;
+
+  try {
+    const summary = await apiRequest("/assistant/summary");
+    answerEl.innerHTML = highlightTermsHtml(summary.answer, summary.highlights);
+    factsEl.innerHTML = (summary.verifiedFacts || [])
+      .map((fact) => `<span class="fact-pill">${escapeHtml(fact)}</span>`)
+      .join("");
+    tableWrap.innerHTML = renderAssistantTableHtml(summary.table, summary.highlights);
+  } catch (err) {
+    answerEl.textContent = `Could not generate AI summary: ${err.message}`;
   }
 }
 
 async function handleAssistantSubmit(event) {
   event.preventDefault();
-  const answerEl = document.getElementById("answer");
+  const threadEl = document.getElementById("aiChatThread");
   const modeEl = document.getElementById("assistantMode");
-  const factsEl = document.getElementById("verifiedFacts");
   const disclaimerEl = document.getElementById("assistantDisclaimer");
+  const inputEl = document.getElementById("question");
+  const question = inputEl.value.trim();
+  if (!question) return;
 
-  const question = document.getElementById("question").value;
-  answerEl.textContent = "Querying verified merchant data...";
-  factsEl.innerHTML = "";
+  inputEl.value = "";
+  const userBubble = document.createElement("div");
+  userBubble.className = "ai-msg-user";
+  userBubble.textContent = question;
+  threadEl.appendChild(userBubble);
+
+  const botBubble = document.createElement("div");
+  botBubble.className = "ai-msg-bot";
+  botBubble.innerHTML = `
+    <div class="ai-msg-meta"><strong>AI Financial Analyst</strong><span>Querying verified data...</span></div>
+    <div class="ai-msg-text">Analyzing your workspace records...</div>`;
+  threadEl.appendChild(botBubble);
+  threadEl.scrollTop = threadEl.scrollHeight;
 
   try {
     const result = await apiRequest("/assistant", {
       method: "POST",
       body: JSON.stringify({ question }),
     });
-    answerEl.textContent = result.answer;
     modeEl.textContent = result.mode;
     modeEl.className =
       result.mode === "LLM_GROUNDED" ? "badge badge-success" : "badge badge-neutral";
 
-    factsEl.innerHTML = (result.verifiedFacts || [])
+    const factsHtml = (result.verifiedFacts || [])
       .map((fact) => `<span class="fact-pill">${escapeHtml(fact)}</span>`)
       .join("");
+    const tableHtml = renderAssistantTableHtml(result.table, result.highlights);
+    const followUpsHtml = (result.suggestedQuestions || []).length > 0
+      ? `<div class="ai-followup-row">${result.suggestedQuestions
+          .map((q) => `<button type="button" class="ai-followup-btn">${escapeHtml(q)}</button>`)
+          .join("")}</div>`
+      : "";
+
+    botBubble.innerHTML = `
+      <div class="ai-msg-meta">
+        <strong>AI Financial Analyst</strong>
+        <span>${escapeHtml(result.mode)}</span>
+      </div>
+      <div class="ai-msg-text">${highlightTermsHtml(result.answer, result.highlights)}</div>
+      <div class="facts-strip">${factsHtml}</div>
+      ${tableHtml}
+      ${followUpsHtml}`;
+
+    botBubble.querySelectorAll(".ai-followup-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("question").value = btn.textContent;
+        document.getElementById("askForm").requestSubmit();
+      });
+    });
 
     if (result.disclaimer) {
       disclaimerEl.textContent = result.disclaimer;
     }
+    threadEl.scrollTop = threadEl.scrollHeight;
   } catch (err) {
     modeEl.textContent = "ERROR";
     modeEl.className = "badge badge-failed";
-    answerEl.textContent = `Assistant error: ${err.message}`;
+    botBubble.innerHTML = `
+      <div class="ai-msg-meta"><strong>AI Financial Analyst</strong><span>ERROR</span></div>
+      <div class="ai-msg-text">Assistant error: ${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -1005,6 +1136,32 @@ document.getElementById("demoLoginBtn").addEventListener("click", handleDemoLogi
 document.getElementById("logoutBtn").addEventListener("click", handleLogout);
 
 document.getElementById("refresh").addEventListener("click", loadDashboard);
+document.getElementById("refreshAiSummaryBtn").addEventListener("click", loadAiSummary);
+document.getElementById("clearAiChatBtn").addEventListener("click", () => {
+  document.getElementById("aiChatThread").innerHTML = `
+    <div class="ai-msg-bot">
+      <div class="ai-msg-meta"><strong>AI Financial Analyst</strong><span>VERIFIED DB ENGINE</span></div>
+      <div class="ai-msg-text">Chat cleared. Ask me about spending vs receipts, any person or shop, monthly breakdown, or largest payments.</div>
+    </div>`;
+});
+
+document.querySelectorAll("[data-view-target]").forEach((el) => {
+  el.addEventListener("click", (e) => {
+    e.preventDefault();
+    activateView(el.dataset.viewTarget);
+  });
+});
+
+window.addEventListener("hashchange", () => {
+  const hash = window.location.hash.replace(/^#/, "");
+  if (VIEW_META[hash]) {
+    activateView(hash);
+  }
+});
+
+const initialHash = window.location.hash.replace(/^#/, "");
+activateView(VIEW_META[initialHash] ? initialHash : "overview");
+
 document.getElementById("syncGatewayBtn").addEventListener("click", handleSyncActiveGateway);
 document.getElementById("merchantSwitcher").addEventListener("change", (e) => {
   switchMerchantWorkspace(e.target.value);

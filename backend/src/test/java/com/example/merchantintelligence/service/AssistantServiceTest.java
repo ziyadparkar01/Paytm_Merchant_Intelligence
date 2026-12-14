@@ -162,17 +162,33 @@ class AssistantServiceTest {
 
     AssistantResponse flow = assistantService.ask(gpayMid, "How much did I spend vs receive?");
     assertThat(flow.answer()).contains("sent ₹450.00").contains("received ₹2500.00");
+    assertThat(flow.table()).isNotNull();
+    assertThat(flow.table().rows()).hasSize(3);
+    assertThat(flow.highlights()).contains("₹450.00", "₹2500.00");
 
     AssistantResponse dominos = assistantService.ask(gpayMid, "How much did I pay Dominos?");
     assertThat(dominos.answer()).contains("Paid ₹450.00").contains("Dominos Pizza");
+    assertThat(dominos.table()).isNotNull();
+    assertThat(dominos.table().columns()).contains("Counterparty", "Amount");
+    assertThat(dominos.table().rows()).hasSize(1);
+    assertThat(dominos.highlights()).contains("dominos", "Dominos Pizza");
 
     AssistantResponse oct = assistantService.ask(gpayMid, "Show my October spending");
     assertThat(oct.answer()).contains("Oct 2026").contains("Sent ₹450.00");
+    assertThat(oct.table()).isNotNull();
+    assertThat(oct.table().rows()).hasSize(1);
 
     AssistantResponse largest = assistantService.ask(gpayMid, "What was my largest transaction?");
     assertThat(largest.answer()).contains("₹2500.00").contains("Shazia Parkar");
+    assertThat(largest.table()).isNotNull();
 
     AssistantResponse senders = assistantService.ask(gpayMid, "Who sent me the most money?");
     assertThat(senders.answer()).contains("Shazia Parkar").contains("₹2500.00");
+    assertThat(senders.suggestedQuestions()).isNotEmpty();
+
+    AssistantResponse summary = assistantService.summarizeWorkspace(gpayMid);
+    assertThat(summary.answer()).contains("₹450.00").contains("₹2500.00");
+    assertThat(summary.table()).isNotNull();
+    assertThat(summary.table().rows()).hasSize(2);
   }
 }
