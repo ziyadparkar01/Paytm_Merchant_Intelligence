@@ -95,7 +95,7 @@ public class GatewayService {
     return Map.of(
         "admin", allowed,
         "configured", configured,
-        "keyId", configured ? envRazorpayKeyId : ""
+        "keyId", configured ? maskKey(envRazorpayKeyId) : ""
     );
   }
 
@@ -111,7 +111,7 @@ public class GatewayService {
     return connectAndSync(ownerSub, new ConnectGatewayRequest(
         "RAZORPAY",
         envRazorpayKeyId,
-        "Razorpay (" + envRazorpayKeyId + ")",
+        "Primary Razorpay Account",
         envRazorpayKeySecret
     ));
   }
@@ -418,9 +418,16 @@ public class GatewayService {
         + "-" + (100 + random.nextInt(900));
   }
 
+  public static String sanitizeDisplayName(String displayName) {
+    if (displayName == null || displayName.isBlank()) {
+      return "Razorpay Account";
+    }
+    return displayName.replaceAll("rzp_(?:test|live)_[A-Za-z0-9]+", "••••••••");
+  }
+
   private String maskKey(String id) {
     if (id.length() <= 8) {
-      return id;
+      return "••••••••";
     }
     return id.substring(0, 6) + "••••" + id.substring(id.length() - 4);
   }

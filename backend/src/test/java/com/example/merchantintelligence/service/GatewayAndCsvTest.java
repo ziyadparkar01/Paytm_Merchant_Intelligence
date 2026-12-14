@@ -218,7 +218,7 @@ class GatewayAndCsvTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.admin").value(true))
         .andExpect(jsonPath("$.configured").value(true))
-        .andExpect(jsonPath("$.keyId").value("rzp_test_unit_demo"));
+        .andExpect(jsonPath("$.keyId").value("rzp_te••••demo"));
 
     // 7. A second Google user cannot view/connect server env keys, Razorpay portal, or hijack another user's merchantId
     LocalDateTime now = LocalDateTime.now();

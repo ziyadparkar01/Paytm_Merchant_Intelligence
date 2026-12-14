@@ -471,37 +471,26 @@
         </article>
 
         <article class="ai-chat-card" id="aiChatPanel">
-          <div class="panel-head" style="margin-bottom:8px;">
-            <div>
-              <small>ASK YOUR DATA</small>
-              <h4 style="margin:2px 0 0;">Interactive Transaction Chat</h4>
+          <div class="ai-chat-topbar">
+            <div class="ai-chat-title">
+              <span class="ai-status-dot"></span>
+              <div>
+                <h4>Transaction Assistant</h4>
+                <small>Real-time payment &amp; statement analysis</small>
+              </div>
             </div>
-            <button id="clearAiChatBtn" class="btn-secondary" type="button">Clear Chat</button>
+            <button id="clearAiChatBtn" class="btn-secondary" type="button">Clear</button>
           </div>
           <div id="aiChatThread" class="ai-chat-thread">
-            <div class="ai-msg-bot">
-              <div class="ai-msg-meta">
-                <strong>Assistant</strong>
-                <span>Live Data</span>
-              </div>
-              <div class="ai-msg-text">
-                Ask about spending by category, any person or shop, amount thresholds (e.g. above 500 or under 200), date windows, or monthly totals.
-              </div>
+            <div id="aiEmptyState" class="ai-empty-state">
+              <div class="ai-empty-icon">&#10024;</div>
+              <strong>Ask anything about your transactions</strong>
+              <span>Type below to explore cash flow, categories, counterparties, or date ranges.</span>
             </div>
           </div>
-          <div class="chips" style="margin-bottom:10px;">
-            <button class="chip" type="button">How much did I spend vs receive?</button>
-            <button class="chip" type="button">Categorize my expenses</button>
-            <button class="chip" type="button">How much did I spend on food?</button>
-            <button class="chip" type="button">Show payments above 500</button>
-            <button class="chip" type="button">Top 5 expenses</button>
-            <button class="chip" type="button">Who sent me the most money?</button>
-            <button class="chip" type="button">Show monthly breakdown</button>
-            <button class="chip" type="button">How can I reduce spending?</button>
-          </div>
-          <form id="askForm">
-            <input id="question" maxlength="500" placeholder="Ask anything: 'food expenses', 'Dominos above 200', 'last 7 days', 'top 5 receipts'..." required>
-            <button type="submit">Send &rarr;</button>
+          <form id="askForm" class="ai-composer">
+            <input id="question" maxlength="500" placeholder="Ask a question..." autocomplete="off" required>
+            <button type="submit" aria-label="Send message">&#8593;</button>
           </form>
         </article>
       </div>

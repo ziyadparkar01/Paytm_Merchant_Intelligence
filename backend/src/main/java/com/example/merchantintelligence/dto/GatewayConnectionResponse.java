@@ -1,6 +1,7 @@
 package com.example.merchantintelligence.dto;
 
 import com.example.merchantintelligence.model.GatewayConnection;
+import com.example.merchantintelligence.service.GatewayService;
 import java.time.LocalDateTime;
 
 /**
@@ -25,7 +26,7 @@ public record GatewayConnectionResponse(
         conn.getId(),
         conn.getProvider(),
         conn.getMerchantId(),
-        conn.getDisplayName(),
+        GatewayService.sanitizeDisplayName(conn.getDisplayName()),
         conn.getMaskedKeyHint(),
         conn.getStatus(),
         conn.getLastSyncedAt(),

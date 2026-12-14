@@ -81,6 +81,10 @@ function initialsFor(name) {
     .join("") || "MS";
 }
 
+function maskKeyText(value) {
+  return String(value ?? "").replace(/\brzp_(?:test|live)_[A-Za-z0-9]+/gi, "••••••••");
+}
+
 function applyUserProfile(user) {
   const nameEl = document.getElementById("userName");
   const emailEl = document.getElementById("userEmail");
@@ -94,11 +98,12 @@ function applyUserProfile(user) {
 
   const badgeEl = document.getElementById("activeMerchantBadge");
   if (badgeEl) {
-    badgeEl.textContent = `WORKSPACE: ${activeMerchant}`;
+    const safeWorkspaceLabel = activeMerchant.startsWith("rzp_") ? "RAZORPAY" : activeMerchant;
+    badgeEl.textContent = `WORKSPACE: ${safeWorkspaceLabel}`;
   }
   const welcomeNameEl = document.getElementById("welcomeMerchantName");
   if (welcomeNameEl) {
-    welcomeNameEl.textContent = user.merchantName || user.fullName || "there";
+    welcomeNameEl.textContent = maskKeyText(user.merchantName || user.fullName || "there");
   }
 
   if (user.pictureUrl) {
@@ -748,7 +753,7 @@ async function loadGateways() {
   const envBox = document.getElementById("envRazorpayBox");
   const envLabel = document.getElementById("envRazorpayKeyLabel");
   if (isAdmin && envStatus?.configured && envStatus?.keyId) {
-    envLabel.textContent = `Key ID: ${envStatus.keyId} (secrets stay server-side)`;
+    envLabel.textContent = `Account: ${envStatus.keyId} (all secrets encrypted server-side)`;
     envBox.classList.remove("hidden");
   } else {
     envBox.classList.add("hidden");
@@ -775,8 +780,9 @@ async function loadGateways() {
     options.push(`<option value="${escapeHtml(fallbackVal)}">Personal Workspace (PDF Upload)</option>`);
   }
   connections.forEach((conn) => {
+    const cleanName = maskKeyText(conn.displayName);
     options.push(
-      `<option value="${escapeHtml(conn.merchantId)}">${escapeHtml(conn.displayName)} (${escapeHtml(conn.provider)} · ${conn.transactionCount} txns)</option>`
+      `<option value="${escapeHtml(conn.merchantId)}">${escapeHtml(cleanName)} (${escapeHtml(conn.provider)} · ${conn.transactionCount} txns)</option>`
     );
   });
   switcher.innerHTML = options.join("");
@@ -786,14 +792,15 @@ async function loadGateways() {
   listEl.innerHTML =
     connections
       .map((conn) => {
+        const cleanName = maskKeyText(conn.displayName);
         const statusBadge = conn.active
           ? '<span class="badge badge-success">ACTIVE</span>'
           : `<button class="btn-secondary switch-gw-btn" data-merchant="${escapeHtml(conn.merchantId)}" type="button">Use Workspace</button>`;
         return `
         <div class="gateway-item">
           <div>
-            <strong>${escapeHtml(conn.displayName)} (${escapeHtml(conn.provider)})</strong>
-            <span class="muted">ID: ${escapeHtml(conn.maskedKeyHint || conn.merchantId)} &middot; ${conn.transactionCount} txns</span>
+            <strong>${escapeHtml(cleanName)} (${escapeHtml(conn.provider)})</strong>
+            <span class="muted">ID: ${escapeHtml(conn.maskedKeyHint || "••••••••")} &middot; ${conn.transactionCount} txns</span>
           </div>
           ${statusBadge}
         </div>`;
@@ -1102,6 +1109,7 @@ async function handleAssistantSubmit(event) {
   const question = inputEl.value.trim();
   if (!question) return;
 
+  document.getElementById("aiEmptyState")?.remove();
   inputEl.value = "";
   const userBubble = document.createElement("div");
   userBubble.className = "ai-msg-user";
@@ -1137,11 +1145,6 @@ async function handleAssistantSubmit(event) {
       .map((fact) => `<span class="fact-pill">${escapeHtml(fact)}</span>`)
       .join("");
     const tableHtml = renderAssistantTableHtml(result.table, result.highlights);
-    const followUpsHtml = (result.suggestedQuestions || []).length > 0
-      ? `<div class="ai-followup-row">${result.suggestedQuestions
-          .map((q) => `<button type="button" class="ai-followup-btn">${escapeHtml(q)}</button>`)
-          .join("")}</div>`
-      : "";
 
     botBubble.innerHTML = `
       <div class="ai-msg-meta">
@@ -1153,16 +1156,9 @@ async function handleAssistantSubmit(event) {
       </div>
       <div class="ai-msg-text">${highlightTermsHtml(result.answer, result.highlights)}</div>
       <div class="facts-strip">${factsHtml}</div>
-      ${tableHtml}
-      ${followUpsHtml}`;
+      ${tableHtml}`;
 
     wireTableAndCopyButtons(botBubble, result.answer);
-    botBubble.querySelectorAll(".ai-followup-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        document.getElementById("question").value = btn.textContent;
-        document.getElementById("askForm").requestSubmit();
-      });
-    });
     threadEl.scrollTop = threadEl.scrollHeight;
     inputEl.focus();
   } catch (err) {
@@ -1191,10 +1187,12 @@ document.getElementById("refreshAiSummaryBtn").addEventListener("click", loadAiS
 document.getElementById("clearAiChatBtn").addEventListener("click", () => {
   aiChatHistory = [];
   document.getElementById("aiChatThread").innerHTML = `
-    <div class="ai-msg-bot">
-      <div class="ai-msg-meta"><strong>Assistant</strong><span>Live Data</span></div>
-      <div class="ai-msg-text">Chat cleared. Ask about spending by category, any person or shop, amount filters, or monthly totals.</div>
+    <div id="aiEmptyState" class="ai-empty-state">
+      <div class="ai-empty-icon">&#10024;</div>
+      <strong>Ask anything about your transactions</strong>
+      <span>Type below to explore cash flow, categories, counterparties, or date ranges.</span>
     </div>`;
+  document.getElementById("question")?.focus();
 });
 
 document.querySelectorAll("[data-view-target]").forEach((el) => {
@@ -1303,13 +1301,6 @@ document.getElementById("nextPage").addEventListener("click", () => {
 });
 
 document.getElementById("askForm").addEventListener("submit", handleAssistantSubmit);
-
-document.querySelectorAll(".chip").forEach((chip) => {
-  chip.addEventListener("click", () => {
-    document.getElementById("question").value = chip.textContent;
-    document.getElementById("askForm").requestSubmit();
-  });
-});
 
 async function initializeApp() {
   clearAuthError();

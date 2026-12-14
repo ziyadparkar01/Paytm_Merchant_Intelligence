@@ -7,3 +7,8 @@ target/
 .env
 .env.*
 !.env.example
+*.key
+*.pem
+*.p12
+application-local.*
+secrets/
