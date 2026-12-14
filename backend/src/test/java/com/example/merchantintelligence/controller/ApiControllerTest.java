@@ -193,6 +193,13 @@ class ApiControllerTest {
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"question\":\"Any settlement discrepancies?\"}"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.answer", containsString("Reconciliation summary")));
+        .andExpect(jsonPath("$.answer", containsString("Reconciliation summary")))
+        .andExpect(jsonPath("$.table.rows", hasSize(greaterThan(0))));
+
+    mockMvc.perform(get("/api/assistant/summary").header("Authorization", authHeader))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.answer").isNotEmpty())
+        .andExpect(jsonPath("$.table.columns", hasSize(greaterThan(0))))
+        .andExpect(jsonPath("$.verifiedFacts", hasSize(greaterThan(0))));
   }
 }

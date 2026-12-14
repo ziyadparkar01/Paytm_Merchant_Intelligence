@@ -132,6 +132,12 @@ public class ApiController {
     return assistantService.ask(resolveMerchantId(principal), request.question());
   }
 
+  @GetMapping("/assistant/summary")
+  public AssistantResponse assistantSummary(
+      @AuthenticationPrincipal AuthenticatedMerchant principal) {
+    return assistantService.summarizeWorkspace(resolveMerchantId(principal));
+  }
+
   private String resolveMerchantId(AuthenticatedMerchant principal) {
     if (principal == null || principal.subject() == null) {
       return Transaction.DEFAULT_DEMO_MERCHANT_ID;

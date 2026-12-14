@@ -62,14 +62,12 @@
       </div>
       <button id="logoutBtn" class="btn-logout" type="button">Sign out</button>
     </div>
-    <nav>
-      <a class="active" href="#overview">Overview</a>
-      <a id="navSourcesLink" href="#gateways">Import PDF</a>
-      <a href="#smart-analytics">Smart Analytics</a>
-      <a href="#growth-insights">Growth Insights</a>
-      <a href="#reconciliation">Reconciliation</a>
-      <a href="#transactions">Transactions</a>
-      <a href="#assistant">AI Assistant</a>
+    <nav id="sidebarNav">
+      <a class="active" href="#overview" data-view-target="overview"><span class="nav-icon">&#9635;</span> Overview</a>
+      <a id="navSourcesLink" href="#sources" data-view-target="sources"><span class="nav-icon">&#8679;</span> <span id="navSourcesText">Import PDF</span></a>
+      <a href="#analytics" data-view-target="analytics"><span class="nav-icon">&#9670;</span> Analytics</a>
+      <a href="#transactions" data-view-target="transactions"><span class="nav-icon">&#9776;</span> Transactions</a>
+      <a href="#ai-studio" data-view-target="ai-studio"><span class="nav-icon">&#10024;</span> AI Summary &amp; Chat <span class="nav-pill-tag">AI</span></a>
     </nav>
     <small id="sidebarEnvNote" class="side-note">&#9679; Private PDF workspace</small>
   </aside>
@@ -77,8 +75,8 @@
   <main id="overview">
     <header>
       <div>
-        <small>MERCHANT WORKSPACE</small>
-        <h1>Overview</h1>
+        <small id="pageViewEyebrow">MERCHANT WORKSPACE</small>
+        <h1 id="pageViewTitle">Overview</h1>
       </div>
       <div class="header-badges">
         <span id="activeMerchantBadge" class="pill">MERCHANT: —</span>
@@ -86,10 +84,11 @@
       </div>
     </header>
 
+    <div class="view-section active-view" data-view="overview">
     <section class="welcome">
       <div>
         <h2>Good to see you, <span id="welcomeMerchantName">Metro Stores</span></h2>
-        <p>Payment mix performance, transaction health, and live Razorpay history analytics.</p>
+        <p>Payment mix performance, transaction health, and live statement analytics.</p>
       </div>
       <div class="welcome-actions">
         <button id="syncGatewayBtn" class="btn-primary-sm hidden" type="button">&#8635; Sync Razorpay</button>
@@ -100,9 +99,9 @@
     <div id="emptyWorkspaceBanner" class="welcome-empty-banner hidden">
       <div>
         <strong>Your private analytics workspace is empty</strong>
-        <span>Upload your Google Pay, Paytm, or Bank statement PDF below to generate payment charts, insights, and AI analytics.</span>
+        <span>Upload your Google Pay, Paytm, or Bank statement PDF to generate payment charts, insights, and AI analytics.</span>
       </div>
-      <a href="#gateways" class="btn-primary-sm" style="text-decoration:none;">Upload Statement PDF &darr;</a>
+      <button type="button" class="btn-primary-sm" data-view-target="sources">Upload Statement PDF &rarr;</button>
     </div>
 
     <section class="metrics">
@@ -166,6 +165,16 @@
       </article>
     </section>
 
+    <div class="overview-ai-teaser">
+      <div>
+        <strong>&#10024; AI Financial Summary &amp; Table Explorer</strong>
+        <span>Open your dedicated AI Studio for instant Sent vs. Received digests, highlighted lookups, and formatted tables.</span>
+      </div>
+      <button type="button" data-view-target="ai-studio">Open AI Summary &amp; Chat &rarr;</button>
+    </div>
+    </div>
+
+    <div class="view-section" data-view="sources">
     <section class="panel" id="gateways">
       <div class="panel-head">
         <div>
@@ -264,7 +273,9 @@
         </div>
       </div>
     </section>
+    </div>
 
+    <div class="view-section" data-view="analytics">
     <section class="panel" id="smart-analytics">
       <div class="panel-head">
         <div>
@@ -376,7 +387,9 @@
         </div>
       </div>
     </section>
+    </div>
 
+    <div class="view-section" data-view="transactions">
     <section class="panel" id="transactions">
       <div class="table-head">
         <div>
@@ -433,32 +446,70 @@
         </div>
       </div>
     </section>
+    </div>
 
+    <div class="view-section" data-view="ai-studio">
     <section class="panel" id="assistant">
       <div class="panel-head">
         <div>
-          <small>AI FINANCIAL ASSISTANT</small>
-          <h3>Ask about your spending, receipts, people &amp; trends</h3>
+          <small>DEDICATED AI WORKSPACE</small>
+          <h3>AI Executive Summary &amp; Interactive Analyst</h3>
         </div>
-        <span id="assistantMode" class="badge badge-neutral">READY</span>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button id="refreshAiSummaryBtn" class="btn-secondary" type="button">&#8635; Refresh AI Summary</button>
+          <span id="assistantMode" class="badge badge-neutral">READY</span>
+        </div>
       </div>
-      <p class="muted">Every figure is queried from your database records first—ask about any person, shop, month, or cash-flow trend.</p>
-      <div class="chips">
-        <button class="chip" type="button">How much did I spend vs receive?</button>
-        <button class="chip" type="button">Who did I pay the most?</button>
-        <button class="chip" type="button">Who sent me the most money?</button>
-        <button class="chip" type="button">Show monthly breakdown</button>
-        <button class="chip" type="button">What was my largest transaction?</button>
-        <button class="chip" type="button">Which day had the highest value?</button>
+
+      <div class="ai-studio-layout">
+        <article class="ai-summary-card" id="aiSummaryPanel">
+          <div class="panel-head" style="margin-bottom:10px;">
+            <div>
+              <small>AUTO DIGEST</small>
+              <h4 style="margin:2px 0 0;">AI Executive Summary</h4>
+            </div>
+          </div>
+          <div id="aiSummaryAnswer" class="ai-msg-text">Generating verified workspace summary...</div>
+          <div id="aiSummaryFacts" class="facts-strip"></div>
+          <div id="aiSummaryTableWrap"></div>
+        </article>
+
+        <article class="ai-chat-card" id="aiChatPanel">
+          <div class="panel-head" style="margin-bottom:8px;">
+            <div>
+              <small>ASK ANYTHING ABOUT YOUR DATA</small>
+              <h4 style="margin:2px 0 0;">Interactive AI Chat (Tables &amp; Highlights)</h4>
+            </div>
+            <button id="clearAiChatBtn" class="btn-secondary" type="button">Clear Chat</button>
+          </div>
+          <div id="aiChatThread" class="ai-chat-thread">
+            <div class="ai-msg-bot">
+              <div class="ai-msg-meta">
+                <strong>AI Financial Analyst</strong>
+                <span>VERIFIED DB ENGINE</span>
+              </div>
+              <div class="ai-msg-text">
+                Ask me about any person, store, month, or cash flow—I highlight exact matches and render a structured table automatically.
+              </div>
+            </div>
+          </div>
+          <div class="chips" style="margin-bottom:10px;">
+            <button class="chip" type="button">How much did I spend vs receive?</button>
+            <button class="chip" type="button">Who did I pay the most?</button>
+            <button class="chip" type="button">Who sent me the most money?</button>
+            <button class="chip" type="button">Show monthly breakdown</button>
+            <button class="chip" type="button">What was my largest transaction?</button>
+            <button class="chip" type="button">Which day had the highest value?</button>
+          </div>
+          <form id="askForm">
+            <input id="question" maxlength="500" placeholder="Try: 'How much did I pay Dominos?', 'October spending', or 'Top recipients'..." required>
+            <button type="submit">Ask AI &rarr;</button>
+          </form>
+          <small id="assistantDisclaimer" class="muted" style="display:block;margin-top:8px;">Backend-verified metrics from your active workspace.</small>
+        </article>
       </div>
-      <form id="askForm">
-        <input id="question" maxlength="500" placeholder="Try: 'How much did I pay Dominos?', 'October spending', or 'Top recipients'..." required>
-        <button type="submit">Ask assistant &rarr;</button>
-      </form>
-      <div id="answer" class="answer">Ask a question above (or type a store/friend's name) to inspect backend-verified insights.</div>
-      <div id="verifiedFacts" class="facts-strip"></div>
-      <small id="assistantDisclaimer" class="muted">Backend-verified metrics from your active workspace.</small>
     </section>
+    </div>
 
     <footer>Independent concept prototype &middot; Not an official Paytm product</footer>
   </main>
