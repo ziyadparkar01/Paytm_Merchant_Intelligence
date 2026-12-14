@@ -23,6 +23,7 @@ let searchTimer;
 let latestReconciliation = null;
 let liveEventSource = null;
 let autoSwitchedFromDemo = false;
+let aiChatHistory = [];
 
 function loadStoredSession() {
   try {
@@ -826,6 +827,7 @@ async function switchMerchantWorkspace(merchantId) {
       body: JSON.stringify({ merchantId }),
     });
     saveSession({ token: state.session.token, user: updatedProfile });
+    aiChatHistory = [];
     applyUserProfile(updatedProfile);
     startLiveStream();
     await loadDashboard();
@@ -1076,8 +1078,15 @@ async function handleAssistantSubmit(event) {
   try {
     const result = await apiRequest("/assistant", {
       method: "POST",
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, history: aiChatHistory.slice(-6) }),
     });
+    aiChatHistory.push(
+      { role: "user", content: question },
+      { role: "assistant", content: result.answer || "" }
+    );
+    if (aiChatHistory.length > 10) {
+      aiChatHistory = aiChatHistory.slice(-10);
+    }
     modeEl.textContent = result.mode;
     modeEl.className =
       result.mode === "LLM_GROUNDED" ? "badge badge-success" : "badge badge-neutral";
@@ -1138,6 +1147,7 @@ document.getElementById("logoutBtn").addEventListener("click", handleLogout);
 document.getElementById("refresh").addEventListener("click", loadDashboard);
 document.getElementById("refreshAiSummaryBtn").addEventListener("click", loadAiSummary);
 document.getElementById("clearAiChatBtn").addEventListener("click", () => {
+  aiChatHistory = [];
   document.getElementById("aiChatThread").innerHTML = `
     <div class="ai-msg-bot">
       <div class="ai-msg-meta"><strong>AI Financial Analyst</strong><span>VERIFIED DB ENGINE</span></div>

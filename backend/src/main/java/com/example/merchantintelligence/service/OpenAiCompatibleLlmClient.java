@@ -1,5 +1,6 @@
 package com.example.merchantintelligence.service;
 
+import com.example.merchantintelligence.dto.AssistantRequest.ChatTurn;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
@@ -7,6 +8,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -16,13 +18,16 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * Calls an OpenAI-compatible Chat Completions endpoint when {@code LLM_API_KEY} is configured.
- * Fails gracefully to empty {@link Optional} so the caller can fall back to deterministic answers.
+ * Calls an OpenAI-compatible Chat Completions endpoint (auto-routing Google Gemini {@code AIza...}
+ * keys and Groq {@code gsk_...} keys cleanly alongside OpenAI) with multi-turn memory.
  */
 @Component
 public class OpenAiCompatibleLlmClient implements LlmClient {
 
   private static final Logger log = LoggerFactory.getLogger(OpenAiCompatibleLlmClient.class);
+  private static final String DEFAULT_OPENAI_URL = "https://api.openai.com/v1/chat/completions";
+  private static final String GEMINI_OPENAI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+  private static final String GROQ_OPENAI_URL = "https://api.groq.com/openai/v1/chat/completions";
 
   private final String apiUrl;
   private final String apiKey;
@@ -31,16 +36,16 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
   private final HttpClient httpClient;
 
   public OpenAiCompatibleLlmClient(
-      @Value("${app.llm.api-url:https://api.openai.com/v1/chat/completions}") String apiUrl,
+      @Value("${app.llm.api-url:" + DEFAULT_OPENAI_URL + "}") String apiUrl,
       @Value("${app.llm.api-key:}") String apiKey,
       @Value("${app.llm.model:gpt-4o-mini}") String model,
       ObjectMapper objectMapper) {
-    this.apiUrl = apiUrl;
     this.apiKey = apiKey == null ? "" : apiKey.trim();
-    this.model = model;
+    this.apiUrl = resolveEndpointUrl(apiUrl, this.apiKey);
+    this.model = resolveModelName(model, this.apiKey, this.apiUrl);
     this.objectMapper = objectMapper;
     this.httpClient = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(5))
+        .connectTimeout(Duration.ofSeconds(8))
         .build();
   }
 
@@ -51,25 +56,46 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
 
   @Override
   public Optional<String> generateGroundedAnswer(String systemPrompt, String userPrompt) {
+    return generateGroundedAnswer(systemPrompt, List.of(), userPrompt);
+  }
+
+  @Override
+  public Optional<String> generateGroundedAnswer(
+      String systemPrompt, List<ChatTurn> history, String userPrompt) {
     if (!isConfigured()) {
       return Optional.empty();
     }
 
     try {
+      List<Map<String, String>> messages = new ArrayList<>();
+      messages.add(Map.of("role", "system", "content", systemPrompt));
+      if (history != null) {
+        int start = Math.max(0, history.size() - 6);
+        for (int i = start; i < history.size(); i++) {
+          ChatTurn turn = history.get(i);
+          if (turn == null || turn.content() == null || turn.content().isBlank()) {
+            continue;
+          }
+          String role = "assistant".equalsIgnoreCase(turn.role()) ? "assistant" : "user";
+          String content = turn.content().length() > 600
+              ? turn.content().substring(0, 600)
+              : turn.content();
+          messages.add(Map.of("role", role, "content", content));
+        }
+      }
+      messages.add(Map.of("role", "user", "content", userPrompt));
+
       Map<String, Object> payload = Map.of(
           "model", model,
-          "temperature", 0.1,
-          "max_tokens", 300,
-          "messages", List.of(
-              Map.of("role", "system", "content", systemPrompt),
-              Map.of("role", "user", "content", userPrompt)
-          )
+          "temperature", 0.15,
+          "max_tokens", 650,
+          "messages", messages
       );
 
       String jsonBody = objectMapper.writeValueAsString(payload);
       HttpRequest request = HttpRequest.newBuilder()
           .uri(URI.create(apiUrl))
-          .timeout(Duration.ofSeconds(12))
+          .timeout(Duration.ofSeconds(20))
           .header("Content-Type", "application/json")
           .header("Authorization", "Bearer " + apiKey)
           .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
@@ -87,8 +113,36 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
       String content = root.path("choices").path(0).path("message").path("content").asText("");
       return content.isBlank() ? Optional.empty() : Optional.of(content.trim());
     } catch (Exception ex) {
-      log.warn("LLM call failed, falling back to deterministic engine: {}", ex.getMessage());
+      log.warn("LLM call failed, falling back to local financial brain: {}", ex.getMessage());
       return Optional.empty();
     }
+  }
+
+  private String resolveEndpointUrl(String configuredUrl, String key) {
+    String raw = configuredUrl == null ? "" : configuredUrl.trim();
+    if (!raw.isBlank() && !DEFAULT_OPENAI_URL.equalsIgnoreCase(raw)) {
+      return raw;
+    }
+    if (key.startsWith("AIza")) {
+      return GEMINI_OPENAI_URL;
+    }
+    if (key.startsWith("gsk_")) {
+      return GROQ_OPENAI_URL;
+    }
+    return raw.isBlank() ? DEFAULT_OPENAI_URL : raw;
+  }
+
+  private String resolveModelName(String configuredModel, String key, String resolvedUrl) {
+    String raw = configuredModel == null ? "" : configuredModel.trim();
+    if (!raw.isBlank() && !"gpt-4o-mini".equalsIgnoreCase(raw)) {
+      return raw;
+    }
+    if (key.startsWith("AIza") || resolvedUrl.contains("generativelanguage.googleapis.com")) {
+      return "gemini-2.5-flash";
+    }
+    if (key.startsWith("gsk_") || resolvedUrl.contains("api.groq.com")) {
+      return "llama-3.3-70b-versatile";
+    }
+    return raw.isBlank() ? "gpt-4o-mini" : raw;
   }
 }

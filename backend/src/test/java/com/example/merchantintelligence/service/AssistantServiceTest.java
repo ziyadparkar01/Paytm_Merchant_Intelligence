@@ -2,11 +2,14 @@ package com.example.merchantintelligence.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
+import com.example.merchantintelligence.dto.AssistantRequest.ChatTurn;
 import com.example.merchantintelligence.dto.AssistantResponse;
+import org.springframework.test.util.ReflectionTestUtils;
 import com.example.merchantintelligence.model.Transaction;
 import com.example.merchantintelligence.repository.TransactionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -190,5 +193,52 @@ class AssistantServiceTest {
     assertThat(summary.answer()).contains("₹450.00").contains("₹2500.00");
     assertThat(summary.table()).isNotNull();
     assertThat(summary.table().rows()).hasSize(2);
+
+    AssistantResponse categories = assistantService.ask(gpayMid, "Categorize my expenses");
+    assertThat(categories.answer()).contains("Food & Dining").contains("₹450.00");
+    assertThat(categories.table()).isNotNull();
+    assertThat(categories.table().columns()).contains("Category", "Txns", "Total Amount");
+
+    AssistantResponse coaching = assistantService.ask(gpayMid, "Give me advice to save money");
+    assertThat(coaching.answer())
+        .contains("Trained Spending Coach")
+        .contains("Food & Dining")
+        .contains("₹90.00");
+
+    AssistantResponse followUp = assistantService.ask(
+        gpayMid,
+        "Any above 100?",
+        List.of(new ChatTurn("user", "How much did I pay Dominos?"))
+    );
+    assertThat(followUp.answer()).contains("Dominos Pizza").contains("₹450.00");
+    assertThat(followUp.table()).isNotNull();
+
+    when(llmClient.isConfigured()).thenReturn(true);
+    when(llmClient.generateGroundedAnswer(anyString(), anyList(), anyString()))
+        .thenReturn(Optional.of("Follow-up verified: Dominos Pizza was ₹450.00."));
+    AssistantResponse llmTurn = assistantService.ask(
+        gpayMid,
+        "Any above 100?",
+        List.of(new ChatTurn("user", "How much did I pay Dominos?"))
+    );
+    assertThat(llmTurn.mode()).isEqualTo("LLM_GROUNDED");
+    assertThat(llmTurn.answer()).contains("Dominos Pizza");
+  }
+
+  @Test
+  void autoDetectsGeminiAndGroqProvidersInOpenAiCompatibleClient() {
+    OpenAiCompatibleLlmClient gemini = new OpenAiCompatibleLlmClient(
+        "", "AIzaTestGeminiKey123", "", new ObjectMapper());
+    assertThat(ReflectionTestUtils.getField(gemini, "apiUrl"))
+        .isEqualTo("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    assertThat(ReflectionTestUtils.getField(gemini, "model"))
+        .isEqualTo("gemini-2.5-flash");
+
+    OpenAiCompatibleLlmClient groq = new OpenAiCompatibleLlmClient(
+        "", "gsk_TestGroqKey123", "", new ObjectMapper());
+    assertThat(ReflectionTestUtils.getField(groq, "apiUrl"))
+        .isEqualTo("https://api.groq.com/openai/v1/chat/completions");
+    assertThat(ReflectionTestUtils.getField(groq, "model"))
+        .isEqualTo("llama-3.3-70b-versatile");
   }
 }

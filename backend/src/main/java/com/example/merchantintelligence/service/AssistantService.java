@@ -1,5 +1,6 @@
 package com.example.merchantintelligence.service;
 
+import com.example.merchantintelligence.dto.AssistantRequest.ChatTurn;
 import com.example.merchantintelligence.dto.AssistantResponse;
 import com.example.merchantintelligence.dto.AssistantResponse.AssistantTable;
 import com.example.merchantintelligence.dto.DashboardResponse;
@@ -32,13 +33,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 /**
- * Trained AI Assistant grounded on verified backend database queries, supporting natural-language
- * analysis across merchant metrics, Sent vs. Received cash flows, counterparty lookups,
- * highlighted answers, and structured tabular breakdowns.
+ * Trained Financial AI Brain grounded on verified database queries, featuring automatic merchant/UPI
+ * expense categorization, financial coaching, multi-turn conversation memory, highlighted insights,
+ * and structured tabular breakdowns (backed by Gemini/Groq/OpenAI when configured, or local trained engine).
  */
 @Service
 public class AssistantService {
@@ -51,6 +54,10 @@ public class AssistantService {
       "All financial figures come strictly from backend database queries for your active workspace.";
   private static final DateTimeFormatter MONTH_LABEL_FMT = DateTimeFormatter.ofPattern("MMM yyyy");
   private static final DateTimeFormatter TX_TIME_FMT = DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a");
+  private static final Pattern AMOUNT_THRESHOLD_PATTERN = Pattern.compile(
+      "(?:above|over|greater than|more than|>=|>)\\s*(?:₹|rs\\.?|inr)?\\s*([0-9]+(?:\\.[0-9]+)?)",
+      Pattern.CASE_INSENSITIVE
+  );
 
   private static final Set<String> STOP_WORDS = Set.of(
       "how", "much", "did", "do", "does", "was", "were", "is", "are", "the", "a", "an",
@@ -58,18 +65,30 @@ public class AssistantService {
       "in", "at", "of", "by", "and", "or", "pay", "paid", "spend", "spent", "send", "sent",
       "receive", "received", "transaction", "transactions", "txns", "txn", "payment",
       "payments", "money", "amount", "total", "show", "give", "tell", "list", "all",
-      "what", "which", "who", "when", "about", "find", "check", "history", "between", "table"
+      "what", "which", "who", "when", "about", "find", "check", "history", "between",
+      "table", "categor", "category", "categories", "expense", "expenses", "advice", "save",
+      "saving", "budget", "above", "over", "under", "only", "those", "them", "that"
   );
 
   private static final String SYSTEM_PROMPT = """
-      You are the Financial Intelligence Assistant helping users analyze their Google Pay / Paytm /
-      Bank statement PDFs, Razorpay payouts, payment mix, spending vs receipts, counterparties, and monthly trends.
+      You are the Trained Financial Intelligence Brain for Paytm Merchant Intelligence.
+      Users connect either Google Pay / Paytm / Bank PDF statements or Razorpay merchant payouts.
+      You combine exact SQL-verified metrics, spending categorization, cash-flow reasoning, and practical coaching.
+
+      FEW-SHOT TRAINING EXAMPLES:
+      User: "Where is my money going?" / "Categorize my expenses"
+      Assistant: Cite the top spending categories from categoryBreakdown with exact ₹ amounts, % share, and top store/recipient—e.g. "Your highest non-transfer spending is Food & Dining (₹3,420.50, 28% share), led by Dominos Pizza and The Sixth Byte Cafe."
+
+      User: "Give me advice on how to save money"
+      Assistant: Identify top discretionary categories (Food & Dining, Groceries & Shopping, Entertainment), calculate a realistic 20% monthly savings goal in ₹, and suggest 2 concrete steps backed strictly by verified figures.
+
+      User: "How much did I pay Dominos?" -> Follow-up: "Any above 150?"
+      Assistant: Use conversation memory to keep the Dominos context and apply the ₹150 filter accurately using matchedCounterparty / verified facts.
+
       STRICT RULES:
-      1. Answer concisely in 2-5 crisp sentences using ONLY the verified backend metrics provided in JSON.
-      2. NEVER invent, guess, extrapolate, or alter any rupee amount, count, percentage, person, or date.
-      3. Format Indian Rupee values with the ₹ symbol.
-      4. When the user asks about a person, merchant, month, or Sent vs Received flow, cite exact verified figures.
-      5. A structured breakdown table will be rendered below your text automatically, so keep prose crisp and clear.
+      1. Use ONLY verified JSON numbers, categories, counterparties, and dates—NEVER invent figures.
+      2. Format all Indian Rupee values with ₹.
+      3. Keep prose sharp (2-5 crisp sentences); a formatted breakdown table renders directly underneath automatically.
       """;
 
   private final TransactionRepository repo;
@@ -95,7 +114,11 @@ public class AssistantService {
   }
 
   public AssistantResponse ask(String rawQuestion) {
-    return ask(Transaction.DEFAULT_DEMO_MERCHANT_ID, rawQuestion);
+    return ask(Transaction.DEFAULT_DEMO_MERCHANT_ID, rawQuestion, List.of());
+  }
+
+  public AssistantResponse ask(String merchantId, String rawQuestion) {
+    return ask(merchantId, rawQuestion, List.of());
   }
 
   public AssistantResponse summarizeWorkspace(String merchantId) {
@@ -103,13 +126,13 @@ public class AssistantService {
     VerifiedSnapshot snapshot = buildVerifiedSnapshot(mid);
     if (snapshot.dashboard().totalTransactions() == 0) {
       return new AssistantResponse(
-          "Your private workspace does not have any imported transactions yet. Upload a Google Pay / Paytm / Bank PDF statement to unlock your AI Executive Summary and interactive analysis.",
+          "Your private workspace does not have any imported transactions yet. Upload a Google Pay / Paytm / Bank PDF statement to unlock your AI Executive Summary and trained financial brain.",
           MODE_DETERMINISTIC,
           DISCLAIMER,
           List.of("0 transactions in active workspace"),
           null,
           List.of("0 transactions"),
-          List.of("How much did I spend vs receive?", "Who did I pay the most?")
+          List.of("How much did I spend vs receive?", "Categorize my expenses")
       );
     }
 
@@ -120,43 +143,76 @@ public class AssistantService {
     List<String> facts = buildSummaryFacts(snapshot);
     List<String> highlights = collectExecutiveHighlights(snapshot);
     List<String> followUps = List.of(
-        "How much did I spend vs receive?",
-        "Who did I pay the most?",
-        "What was my largest transaction?"
+        "Categorize my expenses",
+        "Give me advice to save money",
+        "How much did I spend vs receive?"
     );
 
     return new AssistantResponse(
         summaryText, MODE_DETERMINISTIC, DISCLAIMER, facts, summaryTable, highlights, followUps);
   }
 
-  public AssistantResponse ask(String merchantId, String rawQuestion) {
+  public AssistantResponse ask(String merchantId, String rawQuestion, List<ChatTurn> history) {
     String mid = normalizeMerchant(merchantId);
     String question = rawQuestion == null ? "" : rawQuestion.trim();
     if (question.isBlank() || question.length() > 500) {
       throw new IllegalArgumentException("Question must contain 1–500 characters.");
     }
 
+    List<ChatTurn> safeHistory = history == null ? List.of() : history;
     VerifiedSnapshot snapshot = buildVerifiedSnapshot(mid);
-    CounterpartyQueryResult counterpartyMatch = findMatchingCounterparties(question, snapshot.allTransactions());
-    List<String> factsUsed = selectRelevantFacts(question, snapshot, counterpartyMatch);
-    AssistantTable table = buildTableForQuestion(question, snapshot, counterpartyMatch);
-    List<String> highlights = extractHighlights(question, snapshot, counterpartyMatch);
-    List<String> followUps = suggestFollowUps(question, snapshot);
+    String effectiveQuestion = enrichWithConversationMemory(question, safeHistory);
+    BigDecimal minThreshold = extractMinThreshold(question);
+
+    CounterpartyQueryResult counterpartyMatch = findMatchingCounterparties(
+        effectiveQuestion, snapshot.allTransactions(), minThreshold);
+    List<String> factsUsed = selectRelevantFacts(effectiveQuestion, snapshot, counterpartyMatch);
+    AssistantTable table = buildTableForQuestion(effectiveQuestion, snapshot, counterpartyMatch, minThreshold);
+    List<String> highlights = extractHighlights(effectiveQuestion, snapshot, counterpartyMatch);
+    List<String> followUps = suggestFollowUps(effectiveQuestion, snapshot);
 
     if (llmClient.isConfigured()) {
       String contextJson = serializeContext(snapshot, counterpartyMatch);
       String userPrompt = "Verified Backend Context:\n" + contextJson
           + "\n\nUser Question: " + question;
-      Optional<String> llmReply = llmClient.generateGroundedAnswer(SYSTEM_PROMPT, userPrompt);
+      Optional<String> llmReply = safeHistory.isEmpty()
+          ? llmClient.generateGroundedAnswer(SYSTEM_PROMPT, userPrompt)
+          : llmClient.generateGroundedAnswer(SYSTEM_PROMPT, safeHistory, userPrompt);
       if (llmReply.isPresent()) {
         return new AssistantResponse(
             llmReply.get(), MODE_LLM_GROUNDED, DISCLAIMER, factsUsed, table, highlights, followUps);
       }
     }
 
-    String deterministicAnswer = answerDeterministically(question, snapshot, counterpartyMatch);
+    String deterministicAnswer = answerDeterministically(
+        effectiveQuestion, snapshot, counterpartyMatch, minThreshold);
     return new AssistantResponse(
         deterministicAnswer, MODE_DETERMINISTIC, DISCLAIMER, factsUsed, table, highlights, followUps);
+  }
+
+  private String enrichWithConversationMemory(String question, List<ChatTurn> history) {
+    if (history.isEmpty()) {
+      return question;
+    }
+    String q = question.toLowerCase(Locale.ROOT);
+    boolean isShortFollowUp = (q.split("\\s+").length <= 7)
+        && (q.contains("above") || q.contains("over") || q.contains("only")
+            || q.contains("those") || q.contains("them") || q.contains("what about"));
+    if (!isShortFollowUp) {
+      return question;
+    }
+
+    // Carry forward the most recent user topic keyword if the current prompt omits it
+    for (int i = history.size() - 1; i >= 0; i--) {
+      ChatTurn turn = history.get(i);
+      if (turn != null && "user".equalsIgnoreCase(turn.role()) && turn.content() != null) {
+        String prev = turn.content().trim();
+        if (!prev.isBlank() && !prev.equalsIgnoreCase(question)) {
+          return prev + " " + question;
+        }
+      }
+    }
+    return question;
   }
 
   private VerifiedSnapshot buildVerifiedSnapshot(String mid) {
@@ -187,6 +243,7 @@ public class AssistantService {
     List<CounterpartyStat> topPaid = rankCounterparties(allTransactions, false, 8);
     List<CounterpartyStat> topReceived = rankCounterparties(allTransactions, true, 8);
     Map<YearMonth, MonthlyTotals> monthlyBreakdown = buildMonthlyBreakdown(allTransactions);
+    List<CategoryStat> categoryBreakdown = buildCategoryBreakdown(allTransactions);
 
     return new VerifiedSnapshot(
         today.toString(),
@@ -203,7 +260,8 @@ public class AssistantService {
         cashFlow,
         topPaid,
         topReceived,
-        monthlyBreakdown
+        monthlyBreakdown,
+        categoryBreakdown
     );
   }
 
@@ -213,10 +271,9 @@ public class AssistantService {
         ? ""
         : String.format(" Top recipient is %s (%s across %d txns).",
             s.topPaid().get(0).name(), money(s.topPaid().get(0).totalAmount()), s.topPaid().get(0).count());
-    String topSenderNote = s.topReceived().isEmpty()
-        ? ""
-        : String.format(" Top sender is %s (%s).",
-            s.topReceived().get(0).name(), money(s.topReceived().get(0).totalAmount()));
+    String topCatNote = findTopMerchantCategory(s.categoryBreakdown())
+        .map(c -> String.format(" Top merchant category: %s (%s).", c.category(), money(c.totalAmount())))
+        .orElse("");
 
     if (cf.hasSplitDirections()) {
       BigDecimal net = cf.receivedTotal().subtract(cf.sentTotal());
@@ -234,7 +291,7 @@ public class AssistantService {
           netSign,
           money(net.abs()),
           topPaidNote,
-          topSenderNote,
+          topCatNote,
           money(cf.averageAmount())
       );
     }
@@ -265,10 +322,8 @@ public class AssistantService {
       facts.add("Total volume: " + money(s.dashboard().totalTransactionValue()));
       facts.add("Success rate: " + s.dashboard().successRate() + "%");
     }
-    if (s.cashFlow().largestTransaction() != null) {
-      Transaction max = s.cashFlow().largestTransaction();
-      facts.add("Largest: " + money(max.getAmount()) + " (" + max.getCustomerLabel() + ")");
-    }
+    findTopMerchantCategory(s.categoryBreakdown()).ifPresent(c ->
+        facts.add("Top spend category: " + c.category() + " (" + money(c.totalAmount()) + ")"));
     return facts;
   }
 
@@ -284,22 +339,29 @@ public class AssistantService {
       terms.add(s.topPaid().get(0).name());
       terms.add(money(s.topPaid().get(0).totalAmount()));
     }
-    if (!s.topReceived().isEmpty()) {
-      terms.add(s.topReceived().get(0).name());
-    }
+    findTopMerchantCategory(s.categoryBreakdown()).ifPresent(c -> {
+      terms.add(c.category());
+      terms.add(money(c.totalAmount()));
+    });
     return new ArrayList<>(terms);
   }
 
   private AssistantTable buildTableForQuestion(
-      String question, VerifiedSnapshot s, CounterpartyQueryResult counterpartyMatch) {
+      String question,
+      VerifiedSnapshot s,
+      CounterpartyQueryResult counterpartyMatch,
+      BigDecimal minThreshold) {
     if (s.dashboard().totalTransactions() == 0) {
       return null;
     }
 
     String q = question.toLowerCase(Locale.ROOT);
+    if (isCategoryQuestion(q) || isCoachingQuestion(q)) {
+      return buildCategoryTable(s);
+    }
     Month askedMonth = detectMentionedMonth(q);
     if (askedMonth != null) {
-      return buildSingleMonthTable(askedMonth, s);
+      return buildSingleMonthTable(askedMonth, s, minThreshold);
     }
     if (counterpartyMatch != null && !counterpartyMatch.matches().isEmpty()
         && !isGenericOverviewQuestion(q)) {
@@ -344,6 +406,34 @@ public class AssistantService {
         : buildChannelTable(s.smart().channelReliability());
   }
 
+  private AssistantTable buildCategoryTable(VerifiedSnapshot s) {
+    if (s.categoryBreakdown().isEmpty()) {
+      return null;
+    }
+    BigDecimal grandTotal = s.categoryBreakdown().stream()
+        .map(CategoryStat::totalAmount)
+        .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+    List<List<String>> rows = new ArrayList<>();
+    for (CategoryStat stat : s.categoryBreakdown()) {
+      double share = grandTotal.compareTo(BigDecimal.ZERO) > 0
+          ? stat.totalAmount().doubleValue() * 100.0 / grandTotal.doubleValue()
+          : 0.0;
+      rows.add(List.of(
+          stat.category(),
+          String.valueOf(stat.count()),
+          money(stat.totalAmount()),
+          String.format("%.1f%%", share),
+          stat.topExample()
+      ));
+    }
+    return new AssistantTable(
+        "Trained Category Breakdown (Outgoing / Merchant Spend)",
+        List.of("Category", "Txns", "Total Amount", "Share", "Top Merchant / Contact"),
+        rows
+    );
+  }
+
   private AssistantTable buildCounterpartyTransactionsTable(CounterpartyQueryResult match) {
     List<List<String>> rows = match.matches().stream()
         .limit(20)
@@ -363,9 +453,10 @@ public class AssistantService {
     );
   }
 
-  private AssistantTable buildSingleMonthTable(Month month, VerifiedSnapshot s) {
+  private AssistantTable buildSingleMonthTable(Month month, VerifiedSnapshot s, BigDecimal minThreshold) {
     List<Transaction> matches = s.allTransactions().stream()
         .filter(t -> t.getTransactionTime().getMonth() == month)
+        .filter(t -> minThreshold == null || safe(t.getAmount()).compareTo(minThreshold) >= 0)
         .limit(25)
         .toList();
     if (matches.isEmpty()) {
@@ -559,6 +650,12 @@ public class AssistantService {
       terms.add(m.name().substring(0, 1) + m.name().substring(1, 3).toLowerCase(Locale.ENGLISH));
     }
     String q = question.toLowerCase(Locale.ROOT);
+    if ((isCategoryQuestion(q) || isCoachingQuestion(q)) && !s.categoryBreakdown().isEmpty()) {
+      findTopMerchantCategory(s.categoryBreakdown()).ifPresent(c -> {
+        terms.add(c.category());
+        terms.add(money(c.totalAmount()));
+      });
+    }
     if (s.cashFlow().hasSplitDirections() && (q.contains("spend") || q.contains("spent") || q.contains("sent") || q.contains("receiv"))) {
       terms.add(money(s.cashFlow().sentTotal()));
       terms.add(money(s.cashFlow().receivedTotal()));
@@ -584,51 +681,49 @@ public class AssistantService {
   private List<String> suggestFollowUps(String question, VerifiedSnapshot s) {
     String q = question.toLowerCase(Locale.ROOT);
     List<String> suggestions = new ArrayList<>();
+    if (!isCategoryQuestion(q)) {
+      suggestions.add("Categorize my expenses");
+    }
+    if (!isCoachingQuestion(q)) {
+      suggestions.add("Give me advice to save money");
+    }
     if (!q.contains("spend") && !q.contains("sent")) {
       suggestions.add("How much did I spend vs receive?");
-    }
-    if (!q.contains("who") && !s.topPaid().isEmpty()) {
-      suggestions.add("Who did I pay the most?");
     }
     if (!q.contains("month") && !q.contains("breakdown")) {
       suggestions.add("Show monthly breakdown");
     }
-    if (!q.contains("largest")) {
-      suggestions.add("What was my largest transaction?");
-    }
-    if (suggestions.size() > 3) {
-      return suggestions.subList(0, 3);
-    }
-    return suggestions;
-  }
-
-  private String directionLabel(Transaction t) {
-    if (isSentChannel(t)) {
-      return "PAID (" + t.getPaymentChannel() + ")";
-    }
-    if (isReceivedChannel(t)) {
-      return "RECEIVED (" + t.getPaymentChannel() + ")";
-    }
-    return t.getPaymentChannel() != null ? t.getPaymentChannel() : t.getPaymentMethod();
+    return suggestions.size() > 3 ? suggestions.subList(0, 3) : suggestions;
   }
 
   private String answerDeterministically(
-      String question, VerifiedSnapshot s, CounterpartyQueryResult counterpartyMatch) {
+      String question,
+      VerifiedSnapshot s,
+      CounterpartyQueryResult counterpartyMatch,
+      BigDecimal minThreshold) {
     if (s.dashboard().totalTransactions() == 0) {
       return "Your workspace currently has 0 transactions. Upload a Google Pay / Paytm / Bank PDF statement "
-          + "(or sync Razorpay if admin) first, then ask me about spending, receipts, people/stores, or monthly trends.";
+          + "(or sync Razorpay if admin) first, then ask me about spending, categories, people/stores, or savings advice.";
     }
 
     String q = question.toLowerCase(Locale.ROOT);
 
+    if (isCategoryQuestion(q)) {
+      return formatCategoryAnswer(s);
+    }
+
+    if (isCoachingQuestion(q)) {
+      return formatCoachingAnswer(s);
+    }
+
     Month askedMonth = detectMentionedMonth(q);
     if (askedMonth != null) {
-      return answerForMonth(askedMonth, s);
+      return answerForMonth(askedMonth, s, minThreshold);
     }
 
     if (counterpartyMatch != null && !counterpartyMatch.matches().isEmpty()
         && !isGenericOverviewQuestion(q)) {
-      return formatCounterpartyAnswer(counterpartyMatch);
+      return formatCounterpartyAnswer(counterpartyMatch, minThreshold);
     }
 
     if (q.contains("spend") || q.contains("spent") || q.contains("flow")
@@ -774,15 +869,6 @@ public class AssistantService {
       );
     }
 
-    if (q.contains("save") || q.contains("fee") || q.contains("recommend") || q.contains("grow")) {
-      return String.format(
-          "Total MDR fees paid: %s. Shifting 35%% of fee-bearing non-UPI volume to zero-MDR UPI "
-              + "can save approximately %s/month.",
-          money(s.smart().paymentMixEconomics().totalFeesPaid()),
-          money(s.smart().paymentMixEconomics().estimatedMonthlyFeeSavingsIfShift())
-      );
-    }
-
     if (q.contains("total") || q.contains("received") || q.contains("revenue")) {
       if (s.cashFlow().hasSplitDirections() && q.contains("received") && !q.contains("today")) {
         return formatCashFlowAnswer(s);
@@ -797,13 +883,63 @@ public class AssistantService {
 
     return String.format(
         "Workspace overview (%s to %s): %s across %d transactions (%.1f%% success rate). "
-            + "Ask me about spending vs receipts, a specific person or store (e.g. 'How much did I pay Dominos?'), "
-            + "monthly breakdowns, top recipients, or largest transaction.",
+            + "Ask me to categorize your expenses, give saving advice, compare Sent vs Received, "
+            + "or look up any store/person by name.",
         s.cashFlow().earliestDate(),
         s.cashFlow().latestDate(),
         money(s.dashboard().totalTransactionValue()),
         s.dashboard().totalTransactions(),
         s.dashboard().successRate()
+    );
+  }
+
+  private String formatCategoryAnswer(VerifiedSnapshot s) {
+    if (s.categoryBreakdown().isEmpty()) {
+      return "No category data is available yet.";
+    }
+    CategoryStat topOverall = s.categoryBreakdown().get(0);
+    String topSpendNote = findTopMerchantCategory(s.categoryBreakdown())
+        .map(c -> String.format(" Among non-transfer merchant spending, %s leads at %s (%d txns, top: %s).",
+            c.category(), money(c.totalAmount()), c.count(), c.topExample()))
+        .orElse("");
+    return String.format(
+        "Categorized %d outgoing/merchant categories: largest overall is %s with %s across %d transactions.%s",
+        s.categoryBreakdown().size(),
+        topOverall.category(),
+        money(topOverall.totalAmount()),
+        topOverall.count(),
+        topSpendNote
+    );
+  }
+
+  private String formatCoachingAnswer(VerifiedSnapshot s) {
+    List<CategoryStat> discretionary = s.categoryBreakdown().stream()
+        .filter(c -> !"P2P Transfers".equals(c.category()))
+        .toList();
+    if (discretionary.isEmpty()) {
+      BigDecimal fees = s.smart().paymentMixEconomics().totalFeesPaid();
+      if (fees.compareTo(BigDecimal.ZERO) > 0) {
+        return String.format(
+            "You paid %s in MDR fees. Shifting 35%% of non-UPI volume to zero-MDR UPI saves ~%s/month.",
+            money(fees), money(s.smart().paymentMixEconomics().estimatedMonthlyFeeSavingsIfShift()));
+      }
+      return "Your outgoing payments are primarily P2P transfers; track frequent recipients in the table below to set monthly limits.";
+    }
+    BigDecimal discretionaryTotal = discretionary.stream()
+        .map(CategoryStat::totalAmount)
+        .reduce(BigDecimal.ZERO, BigDecimal::add);
+    BigDecimal targetSave = discretionaryTotal.multiply(new BigDecimal("0.20")).setScale(2, RoundingMode.HALF_UP);
+    CategoryStat top = discretionary.get(0);
+    return String.format(
+        "Trained Spending Coach: your non-transfer spending totals %s, led by %s (%s across %d txns, top: %s). "
+            + "Trimming %s and discretionary orders by 20%% frees up %s cleanly—watch small high-frequency orders.",
+        money(discretionaryTotal),
+        top.category(),
+        money(top.totalAmount()),
+        top.count(),
+        top.topExample(),
+        top.category(),
+        money(targetSave)
     );
   }
 
@@ -873,25 +1009,27 @@ public class AssistantService {
     );
   }
 
-  private String answerForMonth(Month month, VerifiedSnapshot s) {
+  private String answerForMonth(Month month, VerifiedSnapshot s, BigDecimal minThreshold) {
     List<Map.Entry<YearMonth, MonthlyTotals>> matching = s.monthlyBreakdown().entrySet().stream()
         .filter(e -> e.getKey().getMonth() == month)
         .toList();
     if (matching.isEmpty()) {
       return String.format("No transactions found for %s in your workspace.", month.name());
     }
+    String thresholdNote = minThreshold != null ? " (filtered >= " + money(minThreshold) + ")" : "";
     return matching.stream()
         .map(e -> {
           MonthlyTotals t = e.getValue();
           if (s.cashFlow().hasSplitDirections()) {
-            return String.format("%s: %d txns — Sent %s (%d txns), Received %s (%d txns)",
+            return String.format("%s%s: %d txns — Sent %s (%d txns), Received %s (%d txns)",
                 e.getKey().format(MONTH_LABEL_FMT),
+                thresholdNote,
                 t.totalCount(),
                 money(t.sentTotal()), t.sentCount(),
                 money(t.receivedTotal()), t.receivedCount());
           }
-          return String.format("%s: %s across %d transactions",
-              e.getKey().format(MONTH_LABEL_FMT), money(t.totalAmount()), t.totalCount());
+          return String.format("%s%s: %s across %d transactions",
+              e.getKey().format(MONTH_LABEL_FMT), thresholdNote, money(t.totalAmount()), t.totalCount());
         })
         .collect(Collectors.joining(" · "));
   }
@@ -915,7 +1053,7 @@ public class AssistantService {
     return "Monthly breakdown: " + lines + ".";
   }
 
-  private String formatCounterpartyAnswer(CounterpartyQueryResult match) {
+  private String formatCounterpartyAnswer(CounterpartyQueryResult match, BigDecimal minThreshold) {
     List<Transaction> rows = match.matches();
     BigDecimal sentTotal = BigDecimal.ZERO;
     BigDecimal receivedTotal = BigDecimal.ZERO;
@@ -937,10 +1075,11 @@ public class AssistantService {
       }
     }
     Transaction latest = rows.get(0);
+    String thresholdNote = minThreshold != null ? " (amount >= " + money(minThreshold) + ")" : "";
     if (sentCount > 0 && receivedCount > 0) {
       return String.format(
-          "For \"%s\" (%d matching transactions): you paid %s (%d txns) and received %s (%d txns). Most recent: %s on %s.",
-          match.queryTerm(), rows.size(),
+          "For \"%s\"%s (%d matching transactions): you paid %s (%d txns) and received %s (%d txns). Most recent: %s on %s.",
+          match.queryTerm(), thresholdNote, rows.size(),
           money(sentTotal), sentCount,
           money(receivedTotal), receivedCount,
           money(latest.getAmount()), latest.getTransactionTime().toLocalDate()
@@ -948,26 +1087,27 @@ public class AssistantService {
     }
     if (receivedCount > 0) {
       return String.format(
-          "Received %s across %d transactions matching \"%s\" (most recent: %s from %s on %s).",
-          money(receivedTotal), receivedCount, match.queryTerm(),
+          "Received %s across %d transactions matching \"%s\"%s (most recent: %s from %s on %s).",
+          money(receivedTotal), receivedCount, match.queryTerm(), thresholdNote,
           money(latest.getAmount()), latest.getCustomerLabel(), latest.getTransactionTime().toLocalDate()
       );
     }
     return String.format(
-        "Paid %s across %d transactions matching \"%s\" (most recent: %s to %s on %s).",
-        money(sentTotal), sentCount, match.queryTerm(),
+        "Paid %s across %d transactions matching \"%s\"%s (most recent: %s to %s on %s).",
+        money(sentTotal), sentCount, match.queryTerm(), thresholdNote,
         money(latest.getAmount()), latest.getCustomerLabel(), latest.getTransactionTime().toLocalDate()
     );
   }
 
-  private CounterpartyQueryResult findMatchingCounterparties(String question, List<Transaction> all) {
+  private CounterpartyQueryResult findMatchingCounterparties(
+      String question, List<Transaction> all, BigDecimal minThreshold) {
     if (all.isEmpty()) {
       return null;
     }
     String cleaned = question.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s@._-]", " ");
     List<String> keywords = new ArrayList<>();
     for (String token : cleaned.split("\\s+")) {
-      if (token.length() >= 3 && !STOP_WORDS.contains(token)) {
+      if (token.length() >= 3 && !STOP_WORDS.contains(token) && !token.matches("\\d+")) {
         keywords.add(token);
       }
     }
@@ -979,6 +1119,7 @@ public class AssistantService {
       List<Transaction> matched = all.stream()
           .filter(t -> t.getCustomerLabel() != null
               && t.getCustomerLabel().toLowerCase(Locale.ROOT).contains(kw))
+          .filter(t -> minThreshold == null || safe(t.getAmount()).compareTo(minThreshold) >= 0)
           .toList();
       if (!matched.isEmpty()) {
         return new CounterpartyQueryResult(kw, matched);
@@ -987,10 +1128,102 @@ public class AssistantService {
     return null;
   }
 
+  private BigDecimal extractMinThreshold(String question) {
+    Matcher m = AMOUNT_THRESHOLD_PATTERN.matcher(question);
+    if (!m.find()) {
+      return null;
+    }
+    try {
+      return new BigDecimal(m.group(1));
+    } catch (Exception ex) {
+      return null;
+    }
+  }
+
+  private List<CategoryStat> buildCategoryBreakdown(List<Transaction> all) {
+    List<Transaction> outgoing = all.stream()
+        .filter(t -> STATUS_SUCCESS.equalsIgnoreCase(t.getStatus()))
+        .filter(t -> !isReceivedChannel(t))
+        .toList();
+
+    Map<String, List<Transaction>> byCat = outgoing.stream()
+        .collect(Collectors.groupingBy(this::classifyCategory));
+
+    return byCat.entrySet().stream()
+        .map(e -> {
+          BigDecimal sum = e.getValue().stream().map(t -> safe(t.getAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
+          String topName = e.getValue().stream()
+              .collect(Collectors.groupingBy(
+                  t -> t.getCustomerLabel() == null ? "Unknown" : t.getCustomerLabel(),
+                  Collectors.reducing(BigDecimal.ZERO, t -> safe(t.getAmount()), BigDecimal::add)))
+              .entrySet().stream()
+              .max(Map.Entry.comparingByValue())
+              .map(Map.Entry::getKey)
+              .orElse("N/A");
+          return new CategoryStat(e.getKey(), sum, e.getValue().size(), topName);
+        })
+        .sorted(Comparator.comparing(CategoryStat::totalAmount).reversed())
+        .toList();
+  }
+
+  private Optional<CategoryStat> findTopMerchantCategory(List<CategoryStat> stats) {
+    return stats.stream()
+        .filter(c -> !"P2P Transfers".equals(c.category()))
+        .findFirst();
+  }
+
+  private String classifyCategory(Transaction t) {
+    String label = (t.getCustomerLabel() == null ? "" : t.getCustomerLabel()).toLowerCase(Locale.ROOT);
+    if (label.contains("dominos") || label.contains("pizza") || label.contains("cafe")
+        || label.contains("restaurant") || label.contains("zomato") || label.contains("swiggy")
+        || label.contains("mcdonald") || label.contains("mc donald") || label.contains("kfc")
+        || label.contains("popeyes") || label.contains("jubilant") || label.contains("delicacy")
+        || label.contains("mess") || label.contains("bakery") || label.contains("chips")
+        || label.contains("tasty") || label.contains("condiments") || label.contains("food")
+        || label.contains("shack")) {
+      return "Food & Dining";
+    }
+    if (label.contains("zepto") || label.contains("blinkit") || label.contains("instamart")
+        || label.contains("amazon") || label.contains("flipkart") || label.contains("ekart")
+        || label.contains("meesho") || label.contains("fashnear") || label.contains("myntra")
+        || label.contains("provision") || label.contains("departmental") || label.contains("store")
+        || label.contains("mart") || label.contains("fruits")) {
+      return "Groceries & Shopping";
+    }
+    if (label.contains("bmtc") || label.contains("bmrcl") || label.contains("metro")
+        || label.contains("uber") || label.contains("ola") || label.contains("rapido")
+        || label.contains("irctc") || label.contains("puncher") || label.contains("fuel")) {
+      return "Travel & Commute";
+    }
+    if (label.contains("inox") || label.contains("pvr") || label.contains("movie")
+        || label.contains("orbgen") || label.contains("cinema")) {
+      return "Entertainment";
+    }
+    if (label.contains("hospital") || label.contains("pharma") || label.contains("medical")
+        || label.contains("healthcare") || label.contains("clinic")) {
+      return "Health & Pharmacy";
+    }
+    if (label.contains("apple media") || label.contains("ctrlx") || label.contains("technologies")
+        || label.contains("jio") || label.contains("airtel") || label.contains("recharge")) {
+      return "Bills & Subscriptions";
+    }
+    return "P2P Transfers";
+  }
+
+  private boolean isCategoryQuestion(String q) {
+    return q.contains("categor") || q.contains("where is my money") || q.contains("spending type");
+  }
+
+  private boolean isCoachingQuestion(String q) {
+    return q.contains("advice") || q.contains("save money") || q.contains("saving")
+        || q.contains("budget") || q.contains("reduce") || q.contains("coach") || q.contains("tips");
+  }
+
   private boolean isGenericOverviewQuestion(String q) {
     return q.contains("highest") || q.contains("month") || q.contains("summari")
         || q.contains("reconcil") || q.contains("discrepanc") || q.contains("success rate")
-        || q.contains("channel") || q.contains("method") || q.contains("fail");
+        || q.contains("channel") || q.contains("method") || q.contains("fail")
+        || isCategoryQuestion(q) || isCoachingQuestion(q);
   }
 
   private Month detectMentionedMonth(String q) {
@@ -1113,6 +1346,18 @@ public class AssistantService {
     return t.getPaymentChannel() != null && t.getPaymentChannel().toUpperCase(Locale.ROOT).endsWith("_RECEIVED");
   }
 
+  private String directionLabel(Transaction t) {
+    if (isSentChannel(t)) {
+      return "Sent (" + t.getPaymentChannel() + ")";
+    }
+    if (isReceivedChannel(t)) {
+      return "Received (" + t.getPaymentChannel() + ")";
+    }
+    return t.getPaymentChannel() != null && !t.getPaymentChannel().isBlank()
+        ? t.getPaymentChannel()
+        : t.getPaymentMethod();
+  }
+
   private List<String> selectRelevantFacts(
       String question, VerifiedSnapshot s, CounterpartyQueryResult counterpartyMatch) {
     List<String> facts = new ArrayList<>();
@@ -1125,6 +1370,10 @@ public class AssistantService {
           .reduce(BigDecimal.ZERO, BigDecimal::add);
       facts.add("Matched '" + counterpartyMatch.queryTerm() + "': "
           + counterpartyMatch.matches().size() + " txns (" + money(sum) + ")");
+    }
+    if ((isCategoryQuestion(q) || isCoachingQuestion(q)) && !s.categoryBreakdown().isEmpty()) {
+      findTopMerchantCategory(s.categoryBreakdown()).ifPresent(c ->
+          facts.add("Top merchant category: " + c.category() + " (" + money(c.totalAmount()) + ")"));
     }
     if (s.cashFlow().hasSplitDirections()
         && (q.contains("spend") || q.contains("spent") || q.contains("sent") || q.contains("receiv"))) {
@@ -1180,6 +1429,7 @@ public class AssistantService {
         "averageAmount", s.cashFlow().averageAmount(),
         "dateRange", s.cashFlow().earliestDate() + " to " + s.cashFlow().latestDate()
     ));
+    ctx.put("categoryBreakdown", s.categoryBreakdown());
     ctx.put("topRecipients", s.topPaid());
     ctx.put("topSenders", s.topReceived());
     ctx.put("monthlyBreakdown", s.monthlyBreakdown());
@@ -1187,7 +1437,7 @@ public class AssistantService {
       ctx.put("matchedCounterparty", Map.of(
           "keyword", counterpartyMatch.queryTerm(),
           "count", counterpartyMatch.matches().size(),
-          "recent", counterpartyMatch.matches().stream().limit(5)
+          "recent", counterpartyMatch.matches().stream().limit(8)
               .map(t -> t.getTransactionTime().toLocalDate() + " | " + t.getCustomerLabel()
                   + " | " + money(t.getAmount()) + " | " + t.getPaymentChannel())
               .toList()
@@ -1234,6 +1484,9 @@ public class AssistantService {
   private record CounterpartyStat(String name, BigDecimal totalAmount, long count) {
   }
 
+  private record CategoryStat(String category, BigDecimal totalAmount, long count, String topExample) {
+  }
+
   private record CounterpartyQueryResult(String queryTerm, List<Transaction> matches) {
   }
 
@@ -1270,7 +1523,8 @@ public class AssistantService {
       CashFlowSummary cashFlow,
       List<CounterpartyStat> topPaid,
       List<CounterpartyStat> topReceived,
-      Map<YearMonth, MonthlyTotals> monthlyBreakdown
+      Map<YearMonth, MonthlyTotals> monthlyBreakdown,
+      List<CategoryStat> categoryBreakdown
   ) {
   }
 }

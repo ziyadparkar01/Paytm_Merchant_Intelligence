@@ -129,7 +129,7 @@ public class ApiController {
   public AssistantResponse assistant(
       @AuthenticationPrincipal AuthenticatedMerchant principal,
       @Valid @RequestBody AssistantRequest request) {
-    return assistantService.ask(resolveMerchantId(principal), request.question());
+    return assistantService.ask(resolveMerchantId(principal), request.question(), request.history());
   }
 
   @GetMapping("/assistant/summary")
