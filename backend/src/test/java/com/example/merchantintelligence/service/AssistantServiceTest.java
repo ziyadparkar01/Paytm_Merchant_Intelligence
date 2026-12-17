@@ -251,7 +251,14 @@ class AssistantServiceTest {
     assertThat(ReflectionTestUtils.getField(gemini, "apiUrl"))
         .isEqualTo("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
     assertThat(ReflectionTestUtils.getField(gemini, "model"))
-        .isEqualTo("gemini-2.5-flash");
+        .isEqualTo("gemini-3.5-flash-lite");
+
+    OpenAiCompatibleLlmClient geminiAq = new OpenAiCompatibleLlmClient(
+        "", "AQ.TestGeminiKey123", "", new ObjectMapper());
+    assertThat(ReflectionTestUtils.getField(geminiAq, "apiUrl"))
+        .isEqualTo("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions");
+    assertThat(ReflectionTestUtils.getField(geminiAq, "model"))
+        .isEqualTo("gemini-3.5-flash-lite");
 
     OpenAiCompatibleLlmClient groq = new OpenAiCompatibleLlmClient(
         "", "gsk_TestGroqKey123", "", new ObjectMapper());

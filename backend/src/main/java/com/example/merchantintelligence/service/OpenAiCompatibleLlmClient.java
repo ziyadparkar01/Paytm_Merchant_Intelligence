@@ -93,7 +93,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
       Map<String, Object> payload = Map.of(
           "model", model,
           "temperature", 0.15,
-          "max_tokens", 650,
+          "max_tokens", 1500,
           "messages", messages
       );
 
@@ -123,12 +123,16 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
     }
   }
 
+  private boolean isGoogleGeminiKey(String key) {
+    return key.startsWith("AIza") || key.startsWith("AQ.");
+  }
+
   private String resolveEndpointUrl(String configuredUrl, String key) {
     String raw = configuredUrl == null ? "" : configuredUrl.trim();
     if (!raw.isBlank() && !DEFAULT_OPENAI_URL.equalsIgnoreCase(raw)) {
       return raw;
     }
-    if (key.startsWith("AIza")) {
+    if (isGoogleGeminiKey(key)) {
       return GEMINI_OPENAI_URL;
     }
     if (key.startsWith("gsk_")) {
@@ -142,8 +146,8 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
     if (!raw.isBlank() && !"gpt-4o-mini".equalsIgnoreCase(raw)) {
       return raw;
     }
-    if (key.startsWith("AIza") || resolvedUrl.contains("generativelanguage.googleapis.com")) {
-      return "gemini-2.5-flash";
+    if (isGoogleGeminiKey(key) || resolvedUrl.contains("generativelanguage.googleapis.com")) {
+      return "gemini-3.5-flash-lite";
     }
     if (key.startsWith("gsk_") || resolvedUrl.contains("api.groq.com")) {
       return "llama-3.3-70b-versatile";
