@@ -8,7 +8,11 @@ import com.example.merchantintelligence.repository.CopilotRecommendationReposito
 import com.example.merchantintelligence.repository.MerchantConsentRepository;
 import com.example.merchantintelligence.repository.LifecycleAuditRepository;
 import com.example.merchantintelligence.repository.MerchantUserRepository;
+import com.example.merchantintelligence.repository.PostInterventionBatchRepository;
+import com.example.merchantintelligence.repository.RecommendationBaselineSnapshotRepository;
 import com.example.merchantintelligence.repository.RecommendationEvidenceRepository;
+import com.example.merchantintelligence.repository.RecommendationImpactMeasurementRepository;
+import com.example.merchantintelligence.repository.RecommendationInterventionRepository;
 import com.example.merchantintelligence.repository.TransactionRepository;
 import java.time.LocalDateTime;
 import java.util.Map;
@@ -35,13 +39,27 @@ public class ConsentService {
   private final CopilotRecommendationRepository recRepo;
   private final RecommendationEvidenceRepository evidenceRepo;
   private final LifecycleAuditRepository auditRepo;
+  private final RecommendationImpactMeasurementRepository impactRepo;
+  private final PostInterventionBatchRepository postBatchRepo;
+  private final RecommendationInterventionRepository interventionRepo;
+  private final RecommendationBaselineSnapshotRepository baselineRepo;
 
   public ConsentService(
       MerchantConsentRepository consentRepo,
       MerchantUserRepository userRepo,
       TransactionRepository txRepo,
       CopilotRecommendationRepository recRepo) {
-    this(consentRepo, userRepo, txRepo, recRepo, null, null);
+    this(consentRepo, userRepo, txRepo, recRepo, null, null, null, null, null, null);
+  }
+
+  public ConsentService(
+      MerchantConsentRepository consentRepo,
+      MerchantUserRepository userRepo,
+      TransactionRepository txRepo,
+      CopilotRecommendationRepository recRepo,
+      RecommendationEvidenceRepository evidenceRepo,
+      LifecycleAuditRepository auditRepo) {
+    this(consentRepo, userRepo, txRepo, recRepo, evidenceRepo, auditRepo, null, null, null, null);
   }
 
   @Autowired
@@ -51,13 +69,21 @@ public class ConsentService {
       TransactionRepository txRepo,
       CopilotRecommendationRepository recRepo,
       RecommendationEvidenceRepository evidenceRepo,
-      LifecycleAuditRepository auditRepo) {
+      LifecycleAuditRepository auditRepo,
+      RecommendationImpactMeasurementRepository impactRepo,
+      PostInterventionBatchRepository postBatchRepo,
+      RecommendationInterventionRepository interventionRepo,
+      RecommendationBaselineSnapshotRepository baselineRepo) {
     this.consentRepo = consentRepo;
     this.userRepo = userRepo;
     this.txRepo = txRepo;
     this.recRepo = recRepo;
     this.evidenceRepo = evidenceRepo;
     this.auditRepo = auditRepo;
+    this.impactRepo = impactRepo;
+    this.postBatchRepo = postBatchRepo;
+    this.interventionRepo = interventionRepo;
+    this.baselineRepo = baselineRepo;
   }
 
   public ConsentStatusResponse getStatus(String ownerSub) {
@@ -134,6 +160,10 @@ public class ConsentService {
     if (user != null) {
       String mid = user.getActiveMerchantId();
       if (mid != null && !mid.isBlank()) {
+        if (impactRepo != null) impactRepo.deleteByMerchantId(mid);
+        if (postBatchRepo != null) postBatchRepo.deleteByMerchantId(mid);
+        if (interventionRepo != null) interventionRepo.deleteByMerchantId(mid);
+        if (baselineRepo != null) baselineRepo.deleteByMerchantId(mid);
         deletedTxns = txRepo.deleteByMerchantId(mid);
         deletedRecs = recRepo.deleteByMerchantId(mid);
       }

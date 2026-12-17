@@ -328,7 +328,7 @@ public class CsvImportService {
     return "GENERIC_MERCHANT_CSV";
   }
 
-  private List<Transaction> isolateCrossUserReferenceIds(String merchantId, List<Transaction> parsed) {
+  public List<Transaction> isolateCrossUserReferenceIds(String merchantId, List<Transaction> parsed) {
     if (txRepo == null || parsed.isEmpty()) {
       return parsed;
     }

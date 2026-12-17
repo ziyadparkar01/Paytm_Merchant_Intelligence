@@ -107,7 +107,7 @@ function makeDomHarness(fetchImpl) {
       text: async () => JSON.stringify({ googleEnabled: false }),
     })),
     AbortController,
-    FormData: class {},
+    FormData: class { constructor() { this.entries = []; } append(k, v) { this.entries.push([k, v]); } },
     DataTransfer: class { constructor() { this.items = { add() {} }; this.files = []; } },
     EventSource: class { addEventListener() {} close() {} },
     Chart: class { destroy() {} },
@@ -325,4 +325,143 @@ test("renders data quality panel, 6-part evidence, comparison table, and decisio
   elements.get("completeCopilotBtn").click();
   await new Promise((r) => setTimeout(r, 20));
   assert.ok(calls.some((c) => c.url.endsWith("/copilot/recommendations/42/complete") && c.method === "POST"));
+});
+
+test("renders Phase 3 Impact Measurement baseline, comparison (with N/A), interpretation, forecast vs actual, and upload errors", async () => {
+  const { sandbox, elements } = makeDomHarness(async (url) => {
+    if (url.includes("/impact/upload")) {
+      return {
+        ok: false,
+        status: 400,
+        json: async () => ({ message: "Duplicate batch rejected." }),
+        text: async () => JSON.stringify({ message: "Duplicate batch rejected." }),
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({}), text: async () => "{}" };
+  });
+
+  const rec = {
+    id: 77,
+    merchantId: "USER_p3",
+    status: "ACTIVATED",
+    actionTitle: "Enable Zero-Surcharge UPI & Credit EMI",
+    recommendationCategory: "HIGH_TICKET_RETENTION",
+    recommendedAction: "UPI_EMI",
+    projectedRetainedMonthlyInr: 12000,
+    merchantBenefitSummary: "Estimated recovery (not guaranteed).",
+    modelUsed: "Tribuo v2.1.0",
+    structuredEvidence: { observedFacts: [], detectedPatterns: [], possibleExplanations: [], recommendedActions: [], expectedOutcomes: [], limitationsAndUncertainty: [] },
+  };
+  const baseline = {
+    id: 11,
+    recommendationId: 77,
+    merchantId: "USER_p3",
+    sourceBatchId: "BASE-11",
+    capturedAt: "2026-12-18T01:00:00",
+    measurementStart: "2026-01-01T00:00:00",
+    measurementEnd: "2026-01-10T00:00:00",
+    available: true,
+    transactionCount: 10,
+    totalVolumeInr: 25500,
+    successfulVolumeInr: 17500,
+    failedVolumeInr: 8000,
+    successRatePct: 80.0,
+    failureRatePct: 20.0,
+    upiSharePct: 90.0,
+    cardOtherSharePct: 10.0,
+    avgTicketInr: 2550,
+    settlementMetricsAvailable: false,
+    modelVersion: "2.1.0",
+  };
+  const impact = {
+    id: 99,
+    recommendationId: 77,
+    merchantId: "USER_p3",
+    calculationVersion: "3.0.0",
+    measuredAt: "2026-12-18T02:00:00",
+    baseline,
+    intervention: {
+      id: 5,
+      recommendationId: 77,
+      description: "Enable Zero-Surcharge UPI & Credit EMI",
+      recommendationCategory: "HIGH_TICKET_RETENTION",
+      interventionStatus: "ACTIVATED",
+      approvedAt: "2026-12-18T01:00:00",
+      activatedAt: "2026-12-18T01:05:00",
+      postBatchId: "POST-77-ABCD1234",
+    },
+    comparability: {
+      status: "VALID",
+      baselineDurationDays: 10,
+      postDurationDays: 10,
+      normalizedToDaily: false,
+      checksPassed: ["Currency (INR) matches baseline."],
+      warnings: [],
+      blockingReasons: [],
+    },
+    metrics: [
+      {
+        metricKey: "success_rate_pct",
+        label: "Success Rate",
+        unit: "%",
+        baselineValue: 80.0,
+        postValue: 100.0,
+        absoluteDiff: 20.0,
+        pctDiff: 25.0,
+        percentagePointDiff: 20.0,
+        direction: "IMPROVED",
+        available: true,
+        explanation: "Rate change reported in percentage points (+20.00 pp).",
+      },
+      {
+        metricKey: "pending_settlement_inr",
+        label: "Pending Settlement",
+        unit: "INR",
+        baselineValue: null,
+        postValue: null,
+        absoluteDiff: null,
+        pctDiff: null,
+        percentagePointDiff: null,
+        direction: "UNAVAILABLE",
+        available: false,
+        explanation: "Metric unavailable in baseline or post-intervention period.",
+      },
+    ],
+    forecastVsActual: {
+      comparable: true,
+      originalForecastInr: 100000,
+      forecastLowerInr: 75000,
+      forecastUpperInr: 130000,
+      modelVersion: "2.1.0",
+      observedPostResultInr: 29300,
+      forecastErrorInr: -12100,
+      forecastErrorPct: -12.1,
+      baselineToPostChangeInr: 11800,
+      uncertaintyNote: "Original conformal band: ₹75,000 – ₹1,30,000.",
+      explanation: "Observed 10d successful volume compared against 30d horizon.",
+    },
+    interpretation: {
+      overallHeadline: "Observed improvement after intervention.",
+      improvements: ["Success Rate: 80.00 -> 100.00 (+20.00 pp)"],
+      deteriorations: [],
+      unchangedMetrics: [],
+      missingMetrics: ["Pending Settlement: Metric unavailable."],
+      comparisonReliability: "VALID",
+      limitations: ["Before/after comparison shows observed changes only; it cannot prove causation."],
+    },
+  };
+
+  sandbox.renderImpactMeasurementCard(rec, baseline, impact, [impact]);
+
+  assert.match(elements.get("impactBaselineSection").innerHTML, /10/);
+  assert.match(elements.get("impactInterventionSection").innerHTML, /ACTIVATED/);
+  assert.match(elements.get("impactComparisonSection").innerHTML, /Success Rate/);
+  assert.match(elements.get("impactComparisonSection").innerHTML, /N\/A/);
+  assert.match(elements.get("impactInterpretationSection").innerHTML, /Observed improvement after intervention/);
+  assert.match(elements.get("impactForecastSection").innerHTML, /2\.1\.0/);
+
+  // Upload error state when server rejects duplicate batch
+  elements.get("postCsvFileInput").files = [{ name: "dup.csv", size: 100 }];
+  await sandbox.handlePostInterventionUpload(rec.id);
+  assert.match(elements.get("postCsvStatusMsg").textContent, /Duplicate batch rejected/);
 });

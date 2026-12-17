@@ -76,6 +76,7 @@ public class CopilotService {
   private final RecommendationEvidenceRepository evidenceRepo;
   private final EvidenceTraceabilityService evidenceTraceabilityService;
   private final AuthService authService;
+  private final ImpactWorkflowService impactWorkflowService;
 
   public CopilotService(
       TransactionRepository txRepo,
@@ -99,7 +100,7 @@ public class CopilotService {
       ObjectMapper objectMapper,
       MerchantIntelligenceEngine intelligenceEngine) {
     this(txRepo, userRepo, recRepo, consentService, featureExtractor,
-        mlModelRegistry, objectMapper, intelligenceEngine, null, null, null, null);
+        mlModelRegistry, objectMapper, intelligenceEngine, null, null, null, null, null);
   }
 
   @Autowired
@@ -115,7 +116,8 @@ public class CopilotService {
       RecommendationLifecycleService lifecycleService,
       RecommendationEvidenceRepository evidenceRepo,
       EvidenceTraceabilityService evidenceTraceabilityService,
-      AuthService authService) {
+      AuthService authService,
+      ImpactWorkflowService impactWorkflowService) {
     this.txRepo = txRepo;
     this.userRepo = userRepo;
     this.recRepo = recRepo;
@@ -131,6 +133,7 @@ public class CopilotService {
     this.evidenceRepo = evidenceRepo;
     this.evidenceTraceabilityService = evidenceTraceabilityService;
     this.authService = authService;
+    this.impactWorkflowService = impactWorkflowService;
   }
 
   public CopilotStatusResponse getStatus(String ownerSub) {
@@ -467,9 +470,14 @@ public class CopilotService {
 
     String actor = resolveActor(user, ownerSub);
     String note = buildApprovedOutcome(rec);
+    LocalDateTime now = LocalDateTime.now();
     lifecycleServiceSafe().transition(rec, DecisionThresholds.LifecycleTarget.APPROVE,
-        ownerSub, actor, note, LocalDateTime.now(), null, rec.getModelVersion());
-    return CopilotRecommendationResponse.from(recRepo.save(rec));
+        ownerSub, actor, note, now, null, rec.getModelVersion());
+    CopilotRecommendation saved = recRepo.save(rec);
+    if (impactWorkflowService != null && saved.getId() != null) {
+      impactWorkflowService.captureBaselineOnApproval(saved, ownerSub, now);
+    }
+    return CopilotRecommendationResponse.from(saved);
   }
 
   public CopilotRecommendationResponse activateRecommendation(String ownerSub, Long recommendationId) {
@@ -499,7 +507,14 @@ public class CopilotService {
 
     lifecycleServiceSafe().transition(rec, DecisionThresholds.LifecycleTarget.ACTIVATE,
         ownerSub, actor, note, now, measured, rec.getModelVersion());
-    return CopilotRecommendationResponse.from(recRepo.save(rec));
+    CopilotRecommendation saved = recRepo.save(rec);
+    if (impactWorkflowService != null && saved.getId() != null) {
+      impactWorkflowService.markInterventionActivated(saved, ownerSub, now, note);
+      if (CopilotRecommendation.STATUS_COMPLETED.equals(saved.getStatus())) {
+        impactWorkflowService.markInterventionCompleted(saved, ownerSub, now, note);
+      }
+    }
+    return CopilotRecommendationResponse.from(saved);
   }
 
   public CopilotRecommendationResponse completeRecommendation(String ownerSub, Long recommendationId) {
@@ -520,9 +535,14 @@ public class CopilotService {
             + " post-approval successful transactions (vs projected ₹"
             + rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP) + "/mo).";
 
+    LocalDateTime now = LocalDateTime.now();
     lifecycleServiceSafe().transition(rec, DecisionThresholds.LifecycleTarget.COMPLETE,
-        ownerSub, actor, summary, LocalDateTime.now(), measured, rec.getModelVersion());
-    return CopilotRecommendationResponse.from(recRepo.save(rec));
+        ownerSub, actor, summary, now, measured, rec.getModelVersion());
+    CopilotRecommendation saved = recRepo.save(rec);
+    if (impactWorkflowService != null && saved.getId() != null) {
+      impactWorkflowService.markInterventionCompleted(saved, ownerSub, now, summary);
+    }
+    return CopilotRecommendationResponse.from(saved);
   }
 
   public CopilotRecommendationResponse rejectRecommendation(String ownerSub, Long recommendationId) {

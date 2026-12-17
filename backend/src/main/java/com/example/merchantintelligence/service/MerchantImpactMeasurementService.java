@@ -1,0 +1,673 @@
+package com.example.merchantintelligence.service;
+
+import com.example.merchantintelligence.dto.ImpactMeasurementPayload.BaselineSnapshotResponse;
+import com.example.merchantintelligence.dto.ImpactMeasurementPayload.ComparabilityReport;
+import com.example.merchantintelligence.dto.ImpactMeasurementPayload.ForecastVsActualReport;
+import com.example.merchantintelligence.dto.ImpactMeasurementPayload.ImpactInterpretation;
+import com.example.merchantintelligence.dto.ImpactMeasurementPayload.ImpactMetricDelta;
+import com.example.merchantintelligence.model.CopilotRecommendation;
+import com.example.merchantintelligence.model.PostInterventionBatch;
+import com.example.merchantintelligence.model.RecommendationBaselineSnapshot;
+import com.example.merchantintelligence.model.RecommendationIntervention;
+import com.example.merchantintelligence.model.Transaction;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import org.springframework.stereotype.Service;
+
+/**
+ * Pure, deterministic Phase 3 calculation, comparability, forecast-vs-actual,
+ * and non-causal impact interpretation engine. Never invents missing metrics,
+ * never divides by zero, and never claims causation from simple before/after deltas.
+ */
+@Service
+public class MerchantImpactMeasurementService {
+
+  public static final String CALCULATION_VERSION = "3.0.0";
+  public static final String COMP_VALID = "VALID";
+  public static final String COMP_LIMITED = "LIMITED_COMPARABILITY";
+  public static final String COMP_INSUFFICIENT = "INSUFFICIENT_DATA";
+  public static final String COMP_INVALID = "INVALID_COMPARISON";
+
+  private static final BigDecimal HIGH_TICKET_INR = new BigDecimal("2000.00");
+  private static final int MIN_VALID_TXNS = DecisionThresholds.MIN_TXNS_FOR_INFERENCE;
+  private static final long MIN_OBSERVED_DAYS = DecisionThresholds.MIN_DAYS_FOR_INFERENCE;
+
+  public record PeriodMetrics(
+      int txCount,
+      LocalDateTime start,
+      LocalDateTime end,
+      long durationDays,
+      BigDecimal totalVolumeInr,
+      BigDecimal successfulVolumeInr,
+      BigDecimal failedVolumeInr,
+      Double successRatePct,
+      Double failureRatePct,
+      Double upiSharePct,
+      Double cardOtherSharePct,
+      BigDecimal avgTicketInr,
+      long highTicketCount,
+      Double highTicketFailureRatePct,
+      BigDecimal pendingSettlementInr,
+      Double avgSettlementDelayHours,
+      boolean settlementMetricsAvailable
+  ) {
+  }
+
+  public RecommendationBaselineSnapshot buildBaselineSnapshot(
+      CopilotRecommendation rec,
+      List<Transaction> collections,
+      String sourceBatchId,
+      LocalDateTime now) {
+
+    PeriodMetrics m = computePeriodMetrics(collections);
+    if (m.txCount() < MIN_VALID_TXNS || m.durationDays() < MIN_OBSERVED_DAYS
+        || m.totalVolumeInr() == null || m.totalVolumeInr().compareTo(BigDecimal.ZERO) <= 0) {
+      String reason = m.txCount() < MIN_VALID_TXNS
+          ? "Only " + m.txCount() + " valid transaction(s) at approval; minimum " + MIN_VALID_TXNS + " required for a baseline."
+          : (m.durationDays() < MIN_OBSERVED_DAYS
+              ? "Baseline window spans " + m.durationDays() + " day(s); minimum " + MIN_OBSERVED_DAYS + " days required."
+              : "Total transaction volume is ₹0; cannot establish a baseline.");
+      return new RecommendationBaselineSnapshot(
+          rec.getId(),
+          rec.getMerchantId(),
+          rec.getOwnerSub(),
+          sourceBatchId,
+          now,
+          m.start(),
+          m.end(),
+          false,
+          reason,
+          m.txCount(),
+          m.totalVolumeInr(),
+          m.successfulVolumeInr(),
+          m.failedVolumeInr(),
+          m.successRatePct(),
+          m.failureRatePct(),
+          m.upiSharePct(),
+          m.cardOtherSharePct(),
+          m.avgTicketInr(),
+          m.highTicketCount(),
+          m.highTicketFailureRatePct(),
+          null,
+          null,
+          false,
+          rec.getModelVersion(),
+          rec.getRecommendationCategory(),
+          rec.getReliabilityStatus(),
+          rec.getDataQualityStatus()
+      );
+    }
+
+    return new RecommendationBaselineSnapshot(
+        rec.getId(),
+        rec.getMerchantId(),
+        rec.getOwnerSub(),
+        sourceBatchId,
+        now,
+        m.start(),
+        m.end(),
+        true,
+        null,
+        m.txCount(),
+        m.totalVolumeInr(),
+        m.successfulVolumeInr(),
+        m.failedVolumeInr(),
+        m.successRatePct(),
+        m.failureRatePct(),
+        m.upiSharePct(),
+        m.cardOtherSharePct(),
+        m.avgTicketInr(),
+        m.highTicketCount(),
+        m.highTicketFailureRatePct(),
+        m.pendingSettlementInr(),
+        m.avgSettlementDelayHours(),
+        m.settlementMetricsAvailable(),
+        rec.getModelVersion(),
+        rec.getRecommendationCategory(),
+        rec.getReliabilityStatus(),
+        rec.getDataQualityStatus()
+    );
+  }
+
+  public PeriodMetrics computePeriodMetrics(List<Transaction> raw) {
+    if (raw == null || raw.isEmpty()) {
+      return new PeriodMetrics(
+          0, null, null, 0L, null, null, null,
+          null, null, null, null, null, 0L, null, null, null, false);
+    }
+
+    List<Transaction> valid = new ArrayList<>();
+    LocalDateTime minTime = null;
+    LocalDateTime maxTime = null;
+    for (Transaction tx : raw) {
+      if (tx == null || tx.getAmount() == null || tx.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+        continue;
+      }
+      valid.add(tx);
+      if (tx.getTransactionTime() != null) {
+        if (minTime == null || tx.getTransactionTime().isBefore(minTime)) {
+          minTime = tx.getTransactionTime();
+        }
+        if (maxTime == null || tx.getTransactionTime().isAfter(maxTime)) {
+          maxTime = tx.getTransactionTime();
+        }
+      }
+    }
+    if (valid.isEmpty()) {
+      return new PeriodMetrics(
+          0, null, null, 0L, null, null, null,
+          null, null, null, null, null, 0L, null, null, null, false);
+    }
+
+    long durationDays = (minTime != null && maxTime != null)
+        ? Math.max(1L, Duration.between(minTime, maxTime).toDays() + 1L)
+        : 1L;
+
+    BigDecimal totalVol = BigDecimal.ZERO;
+    BigDecimal successVol = BigDecimal.ZERO;
+    BigDecimal failedVol = BigDecimal.ZERO;
+    BigDecimal pendingSettlement = BigDecimal.ZERO;
+    long successCount = 0;
+    long failedCount = 0;
+    long upiCount = 0;
+    long highTicketCount = 0;
+    long highTicketFailed = 0;
+    double delaySum = 0.0;
+    int delaySamples = 0;
+    boolean settlementObserved = false;
+
+    for (Transaction tx : valid) {
+      BigDecimal amt = tx.getAmount().setScale(2, RoundingMode.HALF_UP);
+      totalVol = totalVol.add(amt);
+
+      String status = tx.getStatus() == null ? "" : tx.getStatus().trim().toUpperCase(Locale.ROOT);
+      boolean isSuccess = "SUCCESS".equals(status);
+      boolean isFailed = "FAILED".equals(status);
+      if (isSuccess) {
+        successCount++;
+        successVol = successVol.add(amt);
+      } else if (isFailed) {
+        failedCount++;
+        failedVol = failedVol.add(amt);
+      }
+
+      boolean isUpi = isUpi(tx);
+      if (isUpi) {
+        upiCount++;
+      }
+
+      if (amt.compareTo(HIGH_TICKET_INR) > 0) {
+        highTicketCount++;
+        if (isFailed) {
+          highTicketFailed++;
+        }
+      }
+
+      String sStatus = tx.getSettlementStatus() == null
+          ? "" : tx.getSettlementStatus().trim().toUpperCase(Locale.ROOT);
+      if ("PENDING_SETTLEMENT".equals(sStatus) || "DISCREPANCY".equals(sStatus)) {
+        pendingSettlement = pendingSettlement.add(amt);
+        settlementObserved = true;
+      } else if ("SETTLED".equals(sStatus)) {
+        settlementObserved = true;
+      }
+      if (isSuccess && tx.getSettledAt() != null && tx.getTransactionTime() != null
+          && !tx.getSettledAt().isBefore(tx.getTransactionTime())) {
+        long hours = Math.max(1L, Duration.between(tx.getTransactionTime(), tx.getSettledAt()).toHours());
+        delaySum += Math.min(240.0, hours);
+        delaySamples++;
+        settlementObserved = true;
+      }
+    }
+
+    int n = valid.size();
+    Double successRatePct = round2Pct(successCount * 100.0 / n);
+    Double failureRatePct = round2Pct(failedCount * 100.0 / n);
+    Double upiSharePct = round2Pct(upiCount * 100.0 / n);
+    Double cardOtherSharePct = round2Pct((n - upiCount) * 100.0 / n);
+    BigDecimal avgTicket = totalVol.divide(BigDecimal.valueOf(n), 2, RoundingMode.HALF_UP);
+    Double htFailRatePct = highTicketCount > 0 ? round2Pct(highTicketFailed * 100.0 / highTicketCount) : null;
+    BigDecimal pendingOut = settlementObserved ? pendingSettlement.setScale(2, RoundingMode.HALF_UP) : null;
+    Double avgDelayOut = delaySamples > 0 ? round2Pct(delaySum / delaySamples) : null;
+
+    return new PeriodMetrics(
+        n,
+        minTime,
+        maxTime,
+        durationDays,
+        totalVol.setScale(2, RoundingMode.HALF_UP),
+        successVol.setScale(2, RoundingMode.HALF_UP),
+        failedVol.setScale(2, RoundingMode.HALF_UP),
+        successRatePct,
+        failureRatePct,
+        upiSharePct,
+        cardOtherSharePct,
+        avgTicket,
+        highTicketCount,
+        htFailRatePct,
+        pendingOut,
+        avgDelayOut,
+        settlementObserved
+    );
+  }
+
+  public ComparabilityReport validateComparability(
+      RecommendationBaselineSnapshot baseline,
+      RecommendationIntervention intervention,
+      PostInterventionBatch postBatch,
+      List<Transaction> postCollections,
+      String expectedCurrency) {
+
+    List<String> passed = new ArrayList<>();
+    List<String> warnings = new ArrayList<>();
+    List<String> blocking = new ArrayList<>();
+
+    if (baseline == null) {
+      blocking.add("Baseline snapshot is missing; recommendation must be approved with valid history first.");
+      return new ComparabilityReport(COMP_INVALID, 0L, 0L, false, passed, warnings, blocking);
+    }
+    if (!baseline.isAvailable()) {
+      blocking.add(baseline.getUnavailableReason() != null
+          ? baseline.getUnavailableReason()
+          : "Baseline snapshot was marked unavailable.");
+      return new ComparabilityReport(COMP_INSUFFICIENT, 0L, 0L, false, passed, warnings, blocking);
+    }
+    if (postBatch == null) {
+      blocking.add("No post-intervention CSV batch has been uploaded yet.");
+      return new ComparabilityReport(COMP_INSUFFICIENT, baselineDays(baseline), 0L, false, passed, warnings, blocking);
+    }
+    if (!Objects.equals(baseline.getMerchantId(), postBatch.getMerchantId())
+        || !Objects.equals(baseline.getOwnerSub(), postBatch.getOwnerSub())) {
+      blocking.add("Workspace or merchant ownership mismatch between baseline and post-intervention batch.");
+    } else {
+      passed.add("Merchant and workspace ownership verified.");
+    }
+
+    String postCurr = postBatch.getCurrency() == null ? "INR" : postBatch.getCurrency().trim().toUpperCase(Locale.ROOT);
+    String expCurr = expectedCurrency == null ? "INR" : expectedCurrency.trim().toUpperCase(Locale.ROOT);
+    if (!expCurr.equals(postCurr)) {
+      blocking.add("Currency mismatch: baseline uses " + expCurr + " while post batch uses " + postCurr + ".");
+    } else {
+      passed.add("Currency (" + expCurr + ") matches baseline.");
+    }
+
+    if (baseline.getSourceBatchId() != null && baseline.getSourceBatchId().equals(postBatch.getBatchId())) {
+      blocking.add("Post-intervention batch reuses the same batch ID as the baseline.");
+    }
+
+    PeriodMetrics post = computePeriodMetrics(postCollections);
+    long baseDays = baselineDays(baseline);
+    long postDays = post.durationDays();
+
+    if (baseline.getMeasurementStart() == null || baseline.getMeasurementEnd() == null
+        || baseline.getMeasurementEnd().isBefore(baseline.getMeasurementStart())) {
+      blocking.add("Baseline measurement start/end dates are missing or invalid.");
+    }
+    if (post.start() == null || post.end() == null || post.end().isBefore(post.start())) {
+      blocking.add("Post-intervention measurement start/end dates are missing or invalid.");
+    }
+
+    if (intervention == null || intervention.getActivatedAt() == null) {
+      blocking.add("Intervention activation timestamp is missing; activate the recommendation before measuring post-intervention impact.");
+    } else if (post.end() != null && !post.end().isAfter(intervention.getActivatedAt())) {
+      blocking.add("Post-intervention ledger ends on or before the intervention activation timestamp ("
+          + intervention.getActivatedAt() + ").");
+    } else if (post.start() != null && post.start().isBefore(intervention.getActivatedAt())) {
+      warnings.add("Post-intervention ledger overlaps the pre-activation period (starts before "
+          + intervention.getActivatedAt() + "); results have limited comparability.");
+    } else if (post.start() != null) {
+      passed.add("Post-intervention dates follow activation timestamp.");
+    }
+
+    if (!blocking.isEmpty()) {
+      return new ComparabilityReport(COMP_INVALID, baseDays, postDays, false, passed, warnings, blocking);
+    }
+
+    if (post.txCount() < MIN_VALID_TXNS || postDays < MIN_OBSERVED_DAYS) {
+      blocking.add("Post-intervention dataset has insufficient history (" + post.txCount()
+          + " valid txns over " + postDays + " days; need >=" + MIN_VALID_TXNS + " txns over >=" + MIN_OBSERVED_DAYS + " days).");
+      return new ComparabilityReport(COMP_INSUFFICIENT, baseDays, postDays, false, passed, warnings, blocking);
+    }
+    passed.add("Sufficient transaction counts in baseline (" + baseline.getTransactionCount()
+        + ") and post-intervention (" + post.txCount() + ").");
+
+    boolean normalizeToDaily = false;
+    if (baseDays > 0 && postDays > 0) {
+      double ratio = (double) Math.max(baseDays, postDays) / Math.min(baseDays, postDays);
+      if (ratio > 1.35) {
+        normalizeToDaily = true;
+        warnings.add("Unequal measurement durations (" + baseDays + "d baseline vs " + postDays
+            + "d post); volume and transaction counts are normalized to daily rates.");
+      } else {
+        passed.add("Comparable measurement durations (" + baseDays + "d baseline vs " + postDays + "d post).");
+      }
+    }
+
+    if (!baseline.isSettlementMetricsAvailable() || !post.settlementMetricsAvailable()) {
+      warnings.add("Settlement timestamps or statuses were unavailable in one or both periods; settlement deltas are omitted.");
+    }
+
+    String status = warnings.isEmpty() ? COMP_VALID : COMP_LIMITED;
+    return new ComparabilityReport(status, baseDays, postDays, normalizeToDaily, passed, warnings, blocking);
+  }
+
+  public List<ImpactMetricDelta> calculateMetrics(
+      RecommendationBaselineSnapshot baseline,
+      List<Transaction> postCollections,
+      ComparabilityReport comparability) {
+
+    if (baseline == null || !baseline.isAvailable()
+        || COMP_INVALID.equals(comparability.status())
+        || COMP_INSUFFICIENT.equals(comparability.status())) {
+      return List.of();
+    }
+
+    PeriodMetrics post = computePeriodMetrics(postCollections);
+    boolean norm = comparability.normalizedToDaily();
+    long bDays = Math.max(1L, comparability.baselineDurationDays());
+    long pDays = Math.max(1L, comparability.postDurationDays());
+
+    List<ImpactMetricDelta> deltas = new ArrayList<>();
+    deltas.add(volumeDelta("total_volume_inr", norm ? "Daily Total Volume" : "Total Transaction Volume",
+        norm ? "INR/day" : "INR",
+        scaleDaily(baseline.getTotalVolumeInr(), bDays, norm),
+        scaleDaily(post.totalVolumeInr(), pDays, norm), true, norm));
+    deltas.add(volumeDelta("successful_volume_inr", norm ? "Daily Successful Volume" : "Successful Volume",
+        norm ? "INR/day" : "INR",
+        scaleDaily(baseline.getSuccessfulVolumeInr(), bDays, norm),
+        scaleDaily(post.successfulVolumeInr(), pDays, norm), true, norm));
+    deltas.add(volumeDelta("failed_volume_inr", norm ? "Daily Failed Volume" : "Failed Volume",
+        norm ? "INR/day" : "INR",
+        scaleDaily(baseline.getFailedVolumeInr(), bDays, norm),
+        scaleDaily(post.failedVolumeInr(), pDays, norm), false, norm));
+
+    BigDecimal bTx = norm
+        ? BigDecimal.valueOf(baseline.getTransactionCount()).divide(BigDecimal.valueOf(bDays), 2, RoundingMode.HALF_UP)
+        : BigDecimal.valueOf(baseline.getTransactionCount()).setScale(2, RoundingMode.HALF_UP);
+    BigDecimal pTx = norm
+        ? BigDecimal.valueOf(post.txCount()).divide(BigDecimal.valueOf(pDays), 2, RoundingMode.HALF_UP)
+        : BigDecimal.valueOf(post.txCount()).setScale(2, RoundingMode.HALF_UP);
+    deltas.add(volumeDelta("transaction_count", norm ? "Daily Transaction Count" : "Transaction Count",
+        norm ? "txns/day" : "txns", bTx, pTx, true, norm));
+
+    deltas.add(rateDelta("success_rate_pct", "Success Rate",
+        baseline.getSuccessRatePct(), post.successRatePct(), true));
+    deltas.add(rateDelta("failure_rate_pct", "Failure Rate",
+        baseline.getFailureRatePct(), post.failureRatePct(), false));
+
+    deltas.add(volumeDelta("avg_ticket_inr", "Average Ticket Size", "INR",
+        baseline.getAvgTicketInr(), post.avgTicketInr(), true, false));
+    deltas.add(rateDelta("upi_share_pct", "UPI Transaction Share",
+        baseline.getUpiSharePct(), post.upiSharePct(), true));
+    deltas.add(rateDelta("high_ticket_failure_rate_pct", "High-Ticket (>₹2,000) Failure Rate",
+        baseline.getHighTicketFailureRatePct(), post.highTicketFailureRatePct(), false));
+
+    deltas.add(volumeDelta("pending_settlement_inr", "Pending Settlement", "INR",
+        baseline.isSettlementMetricsAvailable() ? baseline.getPendingSettlementInr() : null,
+        post.settlementMetricsAvailable() ? post.pendingSettlementInr() : null, false, false));
+    deltas.add(scalarDelta("avg_settlement_delay_hours", "Average Settlement Delay", "hours",
+        baseline.getAvgSettlementDelayHours(), post.avgSettlementDelayHours(), false));
+
+    return deltas;
+  }
+
+  public ForecastVsActualReport evaluateForecastVsActual(
+      CopilotRecommendation rec,
+      RecommendationBaselineSnapshot baseline,
+      List<Transaction> postCollections,
+      ComparabilityReport comparability) {
+
+    if (rec == null || rec.getProjected30dVolumeInr() == null
+        || rec.getProjected30dVolumeInr().compareTo(BigDecimal.ZERO) <= 0) {
+      return new ForecastVsActualReport(
+          false, null, null, null,
+          rec != null ? rec.getAnalyzedAt() : null,
+          30, rec != null ? rec.getModelVersion() : null,
+          null, null, null, null,
+          "Original forecast was unavailable or ₹0.",
+          "Forecast-vs-actual comparison skipped because no valid model forecast exists."
+      );
+    }
+
+    PeriodMetrics post = computePeriodMetrics(postCollections);
+    BigDecimal baselineSucc = baseline != null ? baseline.getSuccessfulVolumeInr() : null;
+    BigDecimal postSucc = post.successfulVolumeInr();
+    BigDecimal baselineToPostChange = (baselineSucc != null && postSucc != null)
+        ? postSucc.subtract(baselineSucc).setScale(2, RoundingMode.HALF_UP)
+        : null;
+
+    String uncertaintyNote = (rec.getForecastLowerInr() != null && rec.getForecastUpperInr() != null)
+        ? String.format(Locale.ROOT, "Original conformal band: ₹%.0f – ₹%.0f (empirical ~73.4%% test coverage; estimate, not guaranteed).",
+            rec.getForecastLowerInr().doubleValue(), rec.getForecastUpperInr().doubleValue())
+        : "Original forecast uncertainty band was not recorded.";
+
+    if (COMP_INVALID.equals(comparability.status()) || COMP_INSUFFICIENT.equals(comparability.status())
+        || postSucc == null) {
+      return new ForecastVsActualReport(
+          false,
+          rec.getProjected30dVolumeInr(),
+          rec.getForecastLowerInr(),
+          rec.getForecastUpperInr(),
+          rec.getAnalyzedAt(),
+          30,
+          rec.getModelVersion(),
+          postSucc,
+          null,
+          null,
+          baselineToPostChange,
+          uncertaintyNote,
+          "Forecast error omitted because post-intervention period is not comparable (" + comparability.status() + ")."
+      );
+    }
+
+    long postDays = Math.max(1L, comparability.postDurationDays());
+    if (postDays < 7L) {
+      return new ForecastVsActualReport(
+          false,
+          rec.getProjected30dVolumeInr(),
+          rec.getForecastLowerInr(),
+          rec.getForecastUpperInr(),
+          rec.getAnalyzedAt(),
+          30,
+          rec.getModelVersion(),
+          postSucc,
+          null,
+          null,
+          baselineToPostChange,
+          uncertaintyNote,
+          "Forecast error omitted: post-intervention window (" + postDays + " days) is shorter than 7 days for 30-day horizon comparison."
+      );
+    }
+
+    BigDecimal comparableObserved = postDays == 30L
+        ? postSucc
+        : postSucc.multiply(BigDecimal.valueOf(30L)).divide(BigDecimal.valueOf(postDays), 2, RoundingMode.HALF_UP);
+    BigDecimal errorInr = comparableObserved.subtract(rec.getProjected30dVolumeInr()).setScale(2, RoundingMode.HALF_UP);
+    Double errorPct = rec.getProjected30dVolumeInr().compareTo(BigDecimal.ZERO) > 0
+        ? round2Pct(errorInr.doubleValue() * 100.0 / rec.getProjected30dVolumeInr().doubleValue())
+        : null;
+
+    String explanation = postDays == 30L
+        ? String.format(Locale.ROOT,
+            "Observed 30d successful volume ₹%.2f vs original 30d forecast ₹%.2f (error %+.2f INR).",
+            comparableObserved.doubleValue(), rec.getProjected30dVolumeInr().doubleValue(), errorInr.doubleValue())
+        : String.format(Locale.ROOT,
+            "Observed %dd successful volume ₹%.2f (30d-equivalent ₹%.2f) vs original 30d forecast ₹%.2f (error %+.2f INR).",
+            postDays, postSucc.doubleValue(), comparableObserved.doubleValue(),
+            rec.getProjected30dVolumeInr().doubleValue(), errorInr.doubleValue());
+
+    return new ForecastVsActualReport(
+        true,
+        rec.getProjected30dVolumeInr(),
+        rec.getForecastLowerInr(),
+        rec.getForecastUpperInr(),
+        rec.getAnalyzedAt(),
+        30,
+        rec.getModelVersion(),
+        postSucc,
+        errorInr,
+        errorPct,
+        baselineToPostChange,
+        uncertaintyNote,
+        explanation
+    );
+  }
+
+  public ImpactInterpretation interpret(
+      ComparabilityReport comparability,
+      List<ImpactMetricDelta> metrics) {
+
+    List<String> improvements = new ArrayList<>();
+    List<String> deteriorations = new ArrayList<>();
+    List<String> unchanged = new ArrayList<>();
+    List<String> missing = new ArrayList<>();
+
+    for (ImpactMetricDelta d : metrics) {
+      if (!d.available()) {
+        missing.add(d.label() + ": " + d.explanation());
+      } else if ("IMPROVED".equals(d.direction())) {
+        improvements.add(d.label() + ": " + formatDeltaSummary(d));
+      } else if ("DETERIORATED".equals(d.direction())) {
+        deteriorations.add(d.label() + ": " + formatDeltaSummary(d));
+      } else {
+        unchanged.add(d.label() + ": no material observed change.");
+      }
+    }
+
+    String headline;
+    if (COMP_INVALID.equals(comparability.status()) || COMP_INSUFFICIENT.equals(comparability.status())) {
+      headline = "Insufficient evidence or invalid comparison — cannot evaluate before/after change reliably.";
+    } else if (!improvements.isEmpty() && deteriorations.isEmpty()) {
+      headline = COMP_LIMITED.equals(comparability.status())
+          ? "Observed improvement after intervention (with limited comparability)."
+          : "Observed improvement after intervention.";
+    } else if (improvements.isEmpty() && !deteriorations.isEmpty()) {
+      headline = "Observed deterioration after intervention across tracked operational metrics.";
+    } else if (!improvements.isEmpty() && !deteriorations.isEmpty()) {
+      headline = "Mixed observed changes after intervention (both improvements and deteriorations present).";
+    } else {
+      headline = "No material observed change across comparable metrics.";
+    }
+
+    List<String> limitations = new ArrayList<>(comparability.warnings());
+    limitations.add("Before/after comparison shows observed changes only; it cannot prove causation or isolate external factors (seasonality, pricing, buyer mix).");
+    limitations.add("No guaranteed revenue recovery, cash migration, or customer retention is claimed without direct causal or POS evidence.");
+
+    return new ImpactInterpretation(
+        headline,
+        improvements,
+        deteriorations,
+        unchanged,
+        missing,
+        comparability.status(),
+        limitations
+    );
+  }
+
+  private ImpactMetricDelta volumeDelta(
+      String key, String label, String unit,
+      BigDecimal base, BigDecimal post, boolean higherIsBetter, boolean normalized) {
+    if (base == null || post == null) {
+      return new ImpactMetricDelta(key, label, unit, base, post, null, null, null,
+          "UNAVAILABLE", false, "Metric unavailable in baseline or post-intervention period.");
+    }
+    BigDecimal diff = post.subtract(base).setScale(2, RoundingMode.HALF_UP);
+    Double pctDiff = base.compareTo(BigDecimal.ZERO) > 0
+        ? round2Pct(diff.doubleValue() * 100.0 / base.doubleValue())
+        : null;
+    String dir = classifyDirection(diff.doubleValue(), base.doubleValue() == 0.0 ? 0.01 : Math.abs(base.doubleValue()) * 0.01, higherIsBetter);
+    String note = (pctDiff == null && base.compareTo(BigDecimal.ZERO) == 0)
+        ? "Baseline is 0; percentage change is undefined."
+        : (normalized ? "Normalized to daily rate for unequal durations." : "Measured directly from uploaded ledger.");
+    return new ImpactMetricDelta(key, label, unit, base, post, diff, pctDiff, null, dir, true, note);
+  }
+
+  private ImpactMetricDelta rateDelta(
+      String key, String label, Double base, Double post, boolean higherIsBetter) {
+    if (base == null || post == null) {
+      return new ImpactMetricDelta(key, label, "%", null, null, null, null, null,
+          "UNAVAILABLE", false, "Rate unavailable (zero denominator or missing data in one period).");
+    }
+    BigDecimal bDec = BigDecimal.valueOf(base).setScale(2, RoundingMode.HALF_UP);
+    BigDecimal pDec = BigDecimal.valueOf(post).setScale(2, RoundingMode.HALF_UP);
+    BigDecimal diff = pDec.subtract(bDec).setScale(2, RoundingMode.HALF_UP);
+    Double pp = diff.doubleValue();
+    Double pctDiff = Math.abs(base) > 1e-9 ? round2Pct((post - base) * 100.0 / base) : null;
+    String dir = classifyDirection(pp, 0.5, higherIsBetter);
+    String note = String.format(Locale.ROOT, "Rate change reported in percentage points (%+.2f pp).", pp);
+    return new ImpactMetricDelta(key, label, "%", bDec, pDec, diff, pctDiff, pp, dir, true, note);
+  }
+
+  private ImpactMetricDelta scalarDelta(
+      String key, String label, String unit, Double base, Double post, boolean higherIsBetter) {
+    if (base == null || post == null) {
+      return new ImpactMetricDelta(key, label, unit, null, null, null, null, null,
+          "UNAVAILABLE", false, "Settlement timestamp data unavailable in one or both periods.");
+    }
+    BigDecimal bDec = BigDecimal.valueOf(base).setScale(2, RoundingMode.HALF_UP);
+    BigDecimal pDec = BigDecimal.valueOf(post).setScale(2, RoundingMode.HALF_UP);
+    BigDecimal diff = pDec.subtract(bDec).setScale(2, RoundingMode.HALF_UP);
+    Double pctDiff = Math.abs(base) > 1e-9 ? round2Pct((post - base) * 100.0 / base) : null;
+    String dir = classifyDirection(diff.doubleValue(), 0.5, higherIsBetter);
+    return new ImpactMetricDelta(key, label, unit, bDec, pDec, diff, pctDiff, null, dir, true,
+        "Computed from settledAt - transactionTime timestamps.");
+  }
+
+  private String classifyDirection(double diff, double neutralThreshold, boolean higherIsBetter) {
+    if (Math.abs(diff) <= neutralThreshold) {
+      return "UNCHANGED";
+    }
+    boolean up = diff > 0;
+    return (up == higherIsBetter) ? "IMPROVED" : "DETERIORATED";
+  }
+
+  private BigDecimal scaleDaily(BigDecimal value, long days, boolean normalize) {
+    if (value == null) return null;
+    if (!normalize) return value.setScale(2, RoundingMode.HALF_UP);
+    return value.divide(BigDecimal.valueOf(Math.max(1L, days)), 2, RoundingMode.HALF_UP);
+  }
+
+  private long baselineDays(RecommendationBaselineSnapshot baseline) {
+    if (baseline.getMeasurementStart() == null || baseline.getMeasurementEnd() == null) return 0L;
+    return Math.max(1L, Duration.between(baseline.getMeasurementStart(), baseline.getMeasurementEnd()).toDays() + 1L);
+  }
+
+  private boolean isUpi(Transaction t) {
+    return "UPI".equalsIgnoreCase(t.getPaymentMethod())
+        || (t.getPaymentChannel() != null && t.getPaymentChannel().toUpperCase(Locale.ROOT).contains("UPI"));
+  }
+
+  private Double round2Pct(double v) {
+    if (!Double.isFinite(v)) return null;
+    return Math.round(v * 100.0) / 100.0;
+  }
+
+  private String formatDeltaSummary(ImpactMetricDelta d) {
+    if (d.percentagePointDiff() != null) {
+      return String.format(Locale.ROOT, "%s -> %s (%+.2f pp)", d.baselineValue(), d.postValue(), d.percentagePointDiff());
+    }
+    if (d.pctDiff() != null) {
+      return String.format(Locale.ROOT, "%s -> %s (%+.2f%%)", d.baselineValue(), d.postValue(), d.pctDiff());
+    }
+    return String.format(Locale.ROOT, "%s -> %s (%s %s)", d.baselineValue(), d.postValue(), d.absoluteDiff(), d.unit());
+  }
+
+  public BaselineSnapshotResponse toBaselineResponse(RecommendationBaselineSnapshot s) {
+    return new BaselineSnapshotResponse(
+        s.getId(), s.getRecommendationId(), s.getMerchantId(), s.getSourceBatchId(),
+        s.getCapturedAt(), s.getMeasurementStart(), s.getMeasurementEnd(),
+        s.isAvailable(), s.getUnavailableReason(), s.getTransactionCount(),
+        s.getTotalVolumeInr(), s.getSuccessfulVolumeInr(), s.getFailedVolumeInr(),
+        s.getSuccessRatePct(), s.getFailureRatePct(), s.getUpiSharePct(), s.getCardOtherSharePct(),
+        s.getAvgTicketInr(), s.getHighTicketCount(), s.getHighTicketFailureRatePct(),
+        s.getPendingSettlementInr(), s.getAvgSettlementDelayHours(), s.isSettlementMetricsAvailable(),
+        s.getModelVersion(), s.getRecommendationCategory(), s.getReliabilityStatus(), s.getDataQualityStatus()
+    );
+  }
+}
