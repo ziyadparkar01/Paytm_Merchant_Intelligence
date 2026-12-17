@@ -6,7 +6,14 @@ import com.example.merchantintelligence.dto.MerchantIntelligencePayload.Recommen
 import com.example.merchantintelligence.dto.RecommendationEvidenceResponse;
 import com.example.merchantintelligence.security.JwtSessionService.AuthenticatedMerchant;
 import com.example.merchantintelligence.service.CopilotService;
+import com.example.merchantintelligence.service.MerchantAlertService;
+import com.example.merchantintelligence.service.MerchantAlertService.MerchantAlert;
+import com.example.merchantintelligence.service.MerchantReportService;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -22,9 +29,21 @@ import org.springframework.web.bind.annotation.RestController;
 public class CopilotInsightsController {
 
   private final CopilotService copilotService;
+  private final MerchantAlertService alertService;
+  private final MerchantReportService reportService;
 
   public CopilotInsightsController(CopilotService copilotService) {
+    this(copilotService, null, null);
+  }
+
+  @Autowired
+  public CopilotInsightsController(
+      CopilotService copilotService,
+      MerchantAlertService alertService,
+      MerchantReportService reportService) {
     this.copilotService = copilotService;
+    this.alertService = alertService;
+    this.reportService = reportService;
   }
 
   @GetMapping("/insights/data-quality")
@@ -52,5 +71,21 @@ public class CopilotInsightsController {
       @AuthenticationPrincipal AuthenticatedMerchant principal,
       @PathVariable Long id) {
     return copilotService.getAudit(principal.subject(), id);
+  }
+
+  @GetMapping("/alerts")
+  public List<MerchantAlert> alerts(
+      @AuthenticationPrincipal AuthenticatedMerchant principal) {
+    return alertService.evaluateAlerts(principal.subject());
+  }
+
+  @GetMapping("/report/export")
+  public ResponseEntity<byte[]> exportReport(
+      @AuthenticationPrincipal AuthenticatedMerchant principal) {
+    byte[] pdf = reportService.exportPdfReport(principal.subject());
+    return ResponseEntity.ok()
+        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"merchant-copilot-report.pdf\"")
+        .contentType(MediaType.APPLICATION_PDF)
+        .body(pdf);
   }
 }
