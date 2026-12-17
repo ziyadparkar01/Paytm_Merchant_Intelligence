@@ -1,0 +1,144 @@
+package com.example.merchantintelligence.service;
+
+import com.example.merchantintelligence.dto.ConsentRequest;
+import com.example.merchantintelligence.dto.ConsentStatusResponse;
+import com.example.merchantintelligence.model.MerchantConsent;
+import com.example.merchantintelligence.model.MerchantUser;
+import com.example.merchantintelligence.repository.CopilotRecommendationRepository;
+import com.example.merchantintelligence.repository.MerchantConsentRepository;
+import com.example.merchantintelligence.repository.MerchantUserRepository;
+import com.example.merchantintelligence.repository.TransactionRepository;
+import java.time.LocalDateTime;
+import java.util.Map;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Manages explicit, revocable DPDP consent and right-to-erasure for merchant transaction workspaces.
+ */
+@Service
+public class ConsentService {
+
+  private static final String PRIVACY_NOTICE =
+      "Under the Digital Personal Data Protection (DPDP) Act, your uploaded payment ledger is stored "
+          + "isolated in your private workspace and only anonymized aggregate/bucket telemetry (never "
+          + "raw customer names or VPAs) is sent to the AI Copilot. You may withdraw consent and erase "
+          + "all workspace data at any time.";
+
+  private final MerchantConsentRepository consentRepo;
+  private final MerchantUserRepository userRepo;
+  private final TransactionRepository txRepo;
+  private final CopilotRecommendationRepository recRepo;
+
+  public ConsentService(
+      MerchantConsentRepository consentRepo,
+      MerchantUserRepository userRepo,
+      TransactionRepository txRepo,
+      CopilotRecommendationRepository recRepo) {
+    this.consentRepo = consentRepo;
+    this.userRepo = userRepo;
+    this.txRepo = txRepo;
+    this.recRepo = recRepo;
+  }
+
+  public ConsentStatusResponse getStatus(String ownerSub) {
+    return consentRepo.findByOwnerSub(ownerSub)
+        .map(this::toResponse)
+        .orElseGet(() -> new ConsentStatusResponse(
+            false,
+            MerchantConsent.CURRENT_VERSION,
+            false,
+            false,
+            false,
+            null,
+            null,
+            PRIVACY_NOTICE
+        ));
+  }
+
+  public boolean hasActiveConsent(String ownerSub) {
+    if (ownerSub == null || ownerSub.isBlank()) {
+      return false;
+    }
+    return consentRepo.findByOwnerSub(ownerSub)
+        .map(MerchantConsent::isActive)
+        .orElse(false);
+  }
+
+  public void requireActiveConsent(String ownerSub) {
+    if (!hasActiveConsent(ownerSub)) {
+      throw new AccessDeniedException(
+          "DPDP consent is required before uploading transactions or running AI Copilot analysis.");
+    }
+  }
+
+  public ConsentStatusResponse grantConsent(String ownerSub, ConsentRequest req) {
+    if (req == null
+        || !req.transactionAnalysisAllowed()
+        || !req.anonymizedAiProcessingAllowed()
+        || !req.actionRecommendationsAllowed()) {
+      throw new IllegalArgumentException(
+          "All three DPDP purpose consents (ledger analysis, anonymized AI telemetry, and merchant action recommendations) must be accepted.");
+    }
+
+    LocalDateTime now = LocalDateTime.now();
+    MerchantConsent consent = consentRepo.findByOwnerSub(ownerSub)
+        .orElseGet(() -> new MerchantConsent(
+            ownerSub,
+            MerchantConsent.CURRENT_VERSION,
+            true,
+            true,
+            true,
+            now
+        ));
+    consent.grant(
+        MerchantConsent.CURRENT_VERSION,
+        req.transactionAnalysisAllowed(),
+        req.anonymizedAiProcessingAllowed(),
+        req.actionRecommendationsAllowed(),
+        now
+    );
+    return toResponse(consentRepo.save(consent));
+  }
+
+  @Transactional
+  public Map<String, Object> withdrawConsentAndErase(String ownerSub) {
+    LocalDateTime now = LocalDateTime.now();
+    consentRepo.findByOwnerSub(ownerSub).ifPresent(consent -> {
+      consent.revoke(now);
+      consentRepo.save(consent);
+    });
+
+    long deletedTxns = 0;
+    long deletedRecs = 0;
+    MerchantUser user = userRepo.findByGoogleSub(ownerSub).orElse(null);
+    if (user != null) {
+      String mid = user.getActiveMerchantId();
+      if (mid != null && !mid.isBlank()) {
+        deletedTxns = txRepo.deleteByMerchantId(mid);
+        deletedRecs = recRepo.deleteByMerchantId(mid);
+      }
+    }
+
+    return Map.of(
+        "revoked", true,
+        "deletedTransactions", deletedTxns,
+        "deletedRecommendations", deletedRecs,
+        "message", "DPDP consent withdrawn and workspace data permanently deleted."
+    );
+  }
+
+  private ConsentStatusResponse toResponse(MerchantConsent c) {
+    return new ConsentStatusResponse(
+        c.isActive(),
+        c.getConsentVersion(),
+        c.isTransactionAnalysisAllowed(),
+        c.isAnonymizedAiProcessingAllowed(),
+        c.isActionRecommendationsAllowed(),
+        c.getGrantedAt(),
+        c.getRevokedAt(),
+        PRIVACY_NOTICE
+    );
+  }
+}

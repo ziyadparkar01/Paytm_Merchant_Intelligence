@@ -352,10 +352,10 @@ public class AnalyticsService {
     if (economics.estimatedMonthlyFeeSavingsIfShift().compareTo(BigDecimal.ZERO) > 0) {
       recs.add(new GrowthRecommendation(
           "HIGH",
-          "Win payment mix with zero-MDR Paytm UPI QR",
-          "Save ~₹" + economics.estimatedMonthlyFeeSavingsIfShift() + "/month in MDR fees",
-          "You paid ₹" + economics.totalFeesPaid() + " in card/wallet/netbanking fees over 90 days. "
-              + "Shifting 35% of fee-bearing checkout volume to Paytm UPI lowers processing cost."
+          "Optimize high-ticket mix & protect >₹2,000 digital checkouts",
+          "Potential ₹" + economics.estimatedMonthlyFeeSavingsIfShift() + "/month fee optimization",
+          "Recorded ₹" + economics.totalFeesPaid() + " in card/wallet/netbanking fees. "
+              + "Use Paytm UPI EMI & Working Capital Credit via the AI Copilot to retain large payments digitally without surcharges."
       ));
     }
 

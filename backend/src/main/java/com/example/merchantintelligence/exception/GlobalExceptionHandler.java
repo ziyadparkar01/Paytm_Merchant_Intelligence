@@ -1,6 +1,7 @@
 package com.example.merchantintelligence.exception;
 
 import com.example.merchantintelligence.dto.ApiErrorResponse;
+import com.example.merchantintelligence.exception.AiCoreUnavailableException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.util.stream.Collectors;
@@ -58,6 +59,13 @@ public class GlobalExceptionHandler {
       AccessDeniedException ex,
       HttpServletRequest request) {
     return buildError(HttpStatus.FORBIDDEN, ex.getMessage(), request);
+  }
+
+  @ExceptionHandler(AiCoreUnavailableException.class)
+  public ResponseEntity<ApiErrorResponse> handleAiUnavailable(
+      AiCoreUnavailableException ex,
+      HttpServletRequest request) {
+    return buildError(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), request);
   }
 
   @ExceptionHandler(HttpMessageNotReadableException.class)

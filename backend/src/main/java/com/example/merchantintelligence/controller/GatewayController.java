@@ -8,6 +8,7 @@ import com.example.merchantintelligence.dto.TransactionResponse;
 import com.example.merchantintelligence.dto.UserProfileResponse;
 import com.example.merchantintelligence.security.JwtSessionService.AuthenticatedMerchant;
 import com.example.merchantintelligence.service.AuthService;
+import com.example.merchantintelligence.service.ConsentService;
 import com.example.merchantintelligence.service.CsvImportService;
 import com.example.merchantintelligence.service.GatewayService;
 import com.example.merchantintelligence.service.LivePaymentStreamService;
@@ -42,6 +43,7 @@ public class GatewayController {
   private final CsvImportService csvImportService;
   private final LivePaymentStreamService streamService;
   private final AuthService authService;
+  private final ConsentService consentService;
   private final String webhookSecret;
 
   public GatewayController(
@@ -49,11 +51,13 @@ public class GatewayController {
       CsvImportService csvImportService,
       LivePaymentStreamService streamService,
       AuthService authService,
+      ConsentService consentService,
       @Value("${app.webhook.secret:}") String webhookSecret) {
     this.gatewayService = gatewayService;
     this.csvImportService = csvImportService;
     this.streamService = streamService;
     this.authService = authService;
+    this.consentService = consentService;
     this.webhookSecret = webhookSecret == null ? "" : webhookSecret.trim();
   }
 
@@ -137,6 +141,7 @@ public class GatewayController {
   public SyncResultResponse importTransactionsCsv(
       @AuthenticationPrincipal AuthenticatedMerchant principal,
       @RequestParam("file") MultipartFile file) {
+    consentService.requireActiveConsent(principal.subject());
     return csvImportService.importCsv(principal.subject(), file);
   }
 }

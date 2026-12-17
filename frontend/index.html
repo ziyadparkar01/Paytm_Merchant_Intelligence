@@ -58,45 +58,149 @@
       <button id="logoutBtn" class="btn-logout" type="button">Sign out</button>
     </div>
     <nav id="sidebarNav">
-      <a class="active" href="#overview" data-view-target="overview"><span class="nav-icon">&#9635;</span> Overview</a>
-      <a id="navSourcesLink" href="#sources" data-view-target="sources"><span class="nav-icon">&#8679;</span> <span id="navSourcesText">Import PDF</span></a>
+      <a class="active" href="#copilot" data-view-target="copilot"><span class="nav-icon">&#10024;</span> AI Copilot <span class="nav-pill-tag">CORE</span></a>
+      <a href="#overview" data-view-target="overview"><span class="nav-icon">&#9635;</span> Overview</a>
       <a href="#analytics" data-view-target="analytics"><span class="nav-icon">&#9670;</span> Analytics</a>
       <a href="#transactions" data-view-target="transactions"><span class="nav-icon">&#9776;</span> Transactions</a>
-      <a href="#ai-studio" data-view-target="ai-studio"><span class="nav-icon">&#10024;</span> AI Summary &amp; Chat <span class="nav-pill-tag">AI</span></a>
+      <a href="#ai-studio" data-view-target="ai-studio"><span class="nav-icon">&#128172;</span> Transaction Chat</a>
     </nav>
-    <small id="sidebarEnvNote" class="side-note">&#9679; Private PDF workspace</small>
+    <small id="sidebarEnvNote" class="side-note">&#9679; DPDP &amp; RBI compliant workspace</small>
   </aside>
 
   <main id="overview">
     <header>
       <div>
-        <small id="pageViewEyebrow">MERCHANT WORKSPACE</small>
-        <h1 id="pageViewTitle">Overview</h1>
+        <small id="pageViewEyebrow">PAYTM MERCHANT COPILOT</small>
+        <h1 id="pageViewTitle">AI Retention Copilot</h1>
       </div>
       <div class="header-badges">
-        <span id="activeMerchantBadge" class="pill">MERCHANT: —</span>
-        <span id="liveStreamBadge" class="badge badge-neutral">LIVE STREAM: OFF</span>
+        <span id="dpdpHeaderBadge" class="badge badge-pending">DPDP CONSENT: PENDING</span>
+        <span id="aiCoreHeaderBadge" class="badge badge-neutral">AI CORE: CHECKING...</span>
+        <span id="activeMerchantBadge" class="pill">WORKSPACE: —</span>
       </div>
     </header>
 
-    <div class="view-section active-view" data-view="overview">
+    <div class="view-section active-view" data-view="copilot">
+      <div class="journey-stepper" id="journeyStepper">
+        <div class="step-pill active" data-step="1"><span>1</span> DPDP Consent</div>
+        <div class="step-pill" data-step="2"><span>2</span> Upload Ledger</div>
+        <div class="step-pill" data-step="3"><span>3</span> AI Risk &amp; Why</div>
+        <div class="step-pill" data-step="4"><span>4</span> Approve Action</div>
+        <div class="step-pill" data-step="5"><span>5</span> Outcome</div>
+      </div>
+
+      <div class="grid">
+        <section class="panel" id="dpdpConsentCard">
+          <div class="panel-head">
+            <div>
+              <small>STEP 1 &middot; DPDP ACT COMPLIANCE</small>
+              <h3>Merchant Data Consent</h3>
+            </div>
+            <span id="consentStatusBadge" class="badge badge-pending">NOT GRANTED</span>
+          </div>
+          <p id="dpdpPrivacyNotice" class="muted" style="line-height:1.55;margin-bottom:12px;">
+            Loading DPDP data protection notice...
+          </p>
+          <div id="consentFormWrap">
+            <label class="consent-check">
+              <input id="consentAnalysis" type="checkbox">
+              <span>Analyze my uploaded Paytm/bank ledger to measure &gt;&#8377;1L/month UPI eligibility and &gt;&#8377;2,000 transaction patterns.</span>
+            </label>
+            <label class="consent-check">
+              <input id="consentAiAnon" type="checkbox">
+              <span>Process strictly anonymized telemetry via AI Copilot (zero raw customer names, phones, or VPAs leave the server).</span>
+            </label>
+            <label class="consent-check">
+              <input id="consentActions" type="checkbox">
+              <span>Recommend one RBI/NPCI-compliant retention action (never customer surcharges or bill splitting) for my approval.</span>
+            </label>
+            <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+              <button id="grantConsentBtn" class="btn-primary-sm" type="button">Grant DPDP Consent &amp; Continue</button>
+              <span id="consentStatusMsg" class="muted"></span>
+            </div>
+          </div>
+          <div id="consentGrantedBox" class="env-sync-box hidden" style="margin-top:8px;">
+            <div>
+              <strong>DPDP Consent Active</strong>
+              <span id="consentGrantedMeta" class="muted"></span>
+            </div>
+            <button id="withdrawConsentBtn" class="btn-secondary" type="button">Withdraw Consent &amp; Erase Data</button>
+          </div>
+        </section>
+
+        <section class="panel" id="copilotUploadCard">
+          <div class="panel-head">
+            <div>
+              <small>STEP 2 &middot; PAYTM MERCHANT LEDGER</small>
+              <h3>Upload Merchant Transactions</h3>
+            </div>
+            <span id="uploadCountBadge" class="badge badge-neutral">0 rows</span>
+          </div>
+          <p class="muted" style="margin-bottom:10px;">
+            Upload your merchant CSV export (or PDF statement). Files are isolated to your workspace and gated by DPDP consent.
+          </p>
+          <div id="csvDropzone" class="csv-box">
+            <label for="csvFileInput" class="csv-drop-hint">
+              <span class="csv-drop-title">Click to choose a .csv or .pdf statement, or drag &amp; drop</span>
+              <span id="csvFileLabel" class="muted">No file selected &middot; .csv (up to 500 rows) or .pdf (up to 2,000 rows)</span>
+            </label>
+            <input id="csvFileInput" type="file" accept=".pdf,.csv,application/pdf,text/csv" class="hidden">
+            <div class="csv-controls">
+              <button id="uploadCsvBtn" class="btn-primary-sm" type="button">Upload Transactions</button>
+            </div>
+            <div id="csvStatusMsg" class="muted" style="margin-top:8px;"></div>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel" id="copilotAnalysisCard">
+        <div class="panel-head">
+          <div>
+            <small>STEP 3 &amp; 4 &middot; MANDATORY AI CORE &amp; HUMAN APPROVAL</small>
+            <h3>Large-Ticket Cash-Flight Risk &amp; Recommended Action</h3>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span id="copilotAiBadge" class="badge badge-neutral">AI MODEL: —</span>
+            <button id="runCopilotBtn" class="btn-primary-sm" type="button">Run AI Risk Detection</button>
+          </div>
+        </div>
+        <div id="copilotStatusMsg" class="muted" style="margin-bottom:12px;"></div>
+        <div id="copilotResultBody">
+          <div class="copilot-placeholder">
+            Grant DPDP consent, upload merchant transactions, and run AI Risk Detection to inspect &gt;&#8377;2,000 payments at risk, understand why, and approve or decline a single compliant action.
+          </div>
+        </div>
+      </section>
+
+      <section class="panel hidden" id="copilotOutcomeCard">
+        <div class="panel-head">
+          <div>
+            <small>STEP 5 &middot; EXECUTION RESULT &amp; AUDIT LOG</small>
+            <h3>Approved Copilot Outcome</h3>
+          </div>
+          <span id="copilotOutcomeBadge" class="badge badge-success">ACTIVATED</span>
+        </div>
+        <div id="copilotOutcomeBody"></div>
+      </section>
+    </div>
+
+    <div class="view-section" data-view="overview">
     <section class="welcome">
       <div>
         <h2>Good to see you, <span id="welcomeMerchantName">there</span></h2>
-        <p>Payment mix performance, transaction health, and live statement analytics.</p>
+        <p>Payment mix performance, transaction health, and merchant analytics.</p>
       </div>
       <div class="welcome-actions">
-        <button id="syncGatewayBtn" class="btn-primary-sm hidden" type="button">&#8635; Sync Razorpay</button>
         <button id="refresh" class="btn-secondary" type="button">&#8635; Refresh</button>
       </div>
     </section>
 
     <div id="emptyWorkspaceBanner" class="welcome-empty-banner hidden">
       <div>
-        <strong>Your private analytics workspace is empty</strong>
-        <span>Upload your Google Pay, Paytm, or Bank statement PDF to generate payment charts, insights, and AI analytics.</span>
+        <strong>Your merchant workspace is empty</strong>
+        <span>Complete DPDP consent and upload your merchant CSV/PDF ledger in AI Copilot to unlock risk detection and analytics.</span>
       </div>
-      <button type="button" class="btn-primary-sm" data-view-target="sources">Upload Statement PDF &rarr;</button>
+      <button type="button" class="btn-primary-sm" data-view-target="copilot">Open AI Copilot &rarr;</button>
     </div>
 
     <section class="metrics">
@@ -162,112 +266,11 @@
 
     <div class="overview-ai-teaser">
       <div>
-        <strong>&#10024; Financial Summary &amp; Transaction Chat</strong>
-        <span>Categorize your expenses, filter amounts or months, and query any counterparty directly from your statements.</span>
+        <strong>&#10024; Paytm Merchant Retention Copilot</strong>
+        <span>Detect large UPI payments (&gt;&#8377;2,000) at cash-flight risk, inspect the AI explanation, and approve compliant retention actions.</span>
       </div>
-      <button type="button" data-view-target="ai-studio">Open Assistant &rarr;</button>
+      <button type="button" data-view-target="copilot">Open AI Copilot &rarr;</button>
     </div>
-    </div>
-
-    <div class="view-section" data-view="sources">
-    <section class="panel" id="gateways">
-      <div class="panel-head">
-        <div>
-          <small id="sourcesEyebrow">STATEMENT IMPORT</small>
-          <h3 id="sourcesHeading">Upload Your Transaction History (PDF)</h3>
-        </div>
-        <select id="merchantSwitcher" class="hidden" aria-label="Switch active merchant workspace">
-          <option value="">Loading workspace...</option>
-        </select>
-      </div>
-
-      <div class="grid">
-        <div id="adminRazorpayCard" class="subpanel hidden">
-          <h4>Admin Razorpay Portal</h4>
-          <p class="muted" style="margin-bottom:10px;">
-            Restricted to admin (<code>ziyadparkar01@gmail.com</code>). Pull read-only Razorpay payment history for analytics.
-          </p>
-          <div id="envRazorpayBox" class="env-sync-box hidden">
-            <div>
-              <strong>Configured Razorpay Account Ready</strong>
-              <span id="envRazorpayKeyLabel" class="muted"></span>
-            </div>
-            <button id="syncEnvRazorpayBtn" class="btn-primary-sm" type="button">Fetch My Razorpay History</button>
-          </div>
-          <form id="connectGatewayForm" class="stacked-form">
-            <input id="gatewayProvider" type="hidden" value="RAZORPAY">
-            <div class="form-row-2">
-              <input id="gatewayMerchantId" maxlength="64" placeholder="Razorpay Key ID (rzp_test_... or rzp_live_...)" required>
-              <input id="gatewaySecret" type="password" maxlength="200" placeholder="Razorpay Key Secret (encrypted server-side)" required>
-            </div>
-            <div class="form-row-2">
-              <input id="gatewayDisplayName" maxlength="120" placeholder="Store / Business Name (optional)">
-              <button type="submit">Connect &amp; Fetch History</button>
-            </div>
-            <div class="form-actions">
-              <span id="gatewayStatusMsg" class="muted"></span>
-            </div>
-          </form>
-
-          <div id="connectedGatewaysList" class="gateway-list"></div>
-        </div>
-
-        <div id="csvImportCard" class="subpanel">
-          <h4>Upload Statement PDF</h4>
-          <p class="muted">Import transactions privately into your own workspace directly from Google Pay, Paytm, PhonePe, or Bank statement PDFs.</p>
-          <div class="csv-format-pills">
-            <span class="format-pill">Google Pay PDF</span>
-            <span class="format-pill">Paytm Passbook PDF</span>
-            <span class="format-pill">Bank Statement PDF</span>
-            <span class="format-pill">Private Workspace</span>
-          </div>
-
-          <div id="csvDropzone" class="csv-box">
-            <label for="csvFileInput" class="csv-drop-hint">
-              <span class="csv-drop-title">Click to choose a .pdf statement or drag &amp; drop here</span>
-              <span id="csvFileLabel" class="muted">No PDF selected &middot; up to 10 MB (2,000 transactions max)</span>
-            </label>
-            <input id="csvFileInput" type="file" accept=".pdf,application/pdf" class="hidden">
-            <div class="csv-controls">
-              <button id="uploadCsvBtn" class="btn-primary-sm" type="button">Import PDF Statement</button>
-            </div>
-            <div id="csvStatusMsg" class="muted" style="margin-top:8px;"></div>
-          </div>
-
-          <div id="liveFeedLog" class="live-feed-log">
-            <span class="muted">Imported &amp; synced payment events appear here automatically.</span>
-          </div>
-        </div>
-
-        <div id="userUploadGuideCard" class="subpanel">
-          <h4>How to Export &amp; Analyze Your PDF Statement</h4>
-          <p class="muted">Your Google account gets isolated storage—other users can never see your uploaded PDF transactions.</p>
-          <div class="guide-steps">
-            <div class="guide-step">
-              <span class="guide-step-num">1</span>
-              <div>
-                <strong>Download your statement PDF</strong>
-                <span class="muted">In <strong>Google Pay</strong>: See transaction history &rarr; More &rarr; Get statement. In <strong>Paytm / Bank</strong>: Export statement as PDF (unlocked).</span>
-              </div>
-            </div>
-            <div class="guide-step">
-              <span class="guide-step-num">2</span>
-              <div>
-                <strong>Drop &amp; import</strong>
-                <span class="muted">We extract every date, time, counterparty name, Paid/Received direction, UPI Transaction ID, and &rupee; amount across all pages.</span>
-              </div>
-            </div>
-            <div class="guide-step">
-              <span class="guide-step-num">3</span>
-              <div>
-                <strong>Inspect Analytics &amp; Ask AI</strong>
-                <span class="muted">Duplicate UPI Transaction IDs are automatically skipped when you upload newer statements.</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
     </div>
 
     <div class="view-section" data-view="analytics">

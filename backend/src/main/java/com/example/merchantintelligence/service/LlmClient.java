@@ -12,6 +12,10 @@ public interface LlmClient {
 
   boolean isConfigured();
 
+  default String modelIdentifier() {
+    return "llm";
+  }
+
   Optional<String> generateGroundedAnswer(String systemPrompt, String userPrompt);
 
   default Optional<String> generateGroundedAnswer(

@@ -50,3 +50,41 @@ CREATE TABLE IF NOT EXISTS gateway_connections (
   created_at DATETIME NOT NULL,
   UNIQUE KEY uk_owner_merchant (owner_sub, merchant_id)
 );
+
+CREATE TABLE IF NOT EXISTS merchant_consents (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  owner_sub VARCHAR(128) NOT NULL UNIQUE,
+  consent_version VARCHAR(32) NOT NULL,
+  transaction_analysis_allowed BOOLEAN NOT NULL,
+  anonymized_ai_processing_allowed BOOLEAN NOT NULL,
+  action_recommendations_allowed BOOLEAN NOT NULL,
+  granted_at DATETIME NULL,
+  revoked_at DATETIME NULL
+);
+
+CREATE TABLE IF NOT EXISTS copilot_recommendations (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  merchant_id VARCHAR(64) NOT NULL,
+  owner_sub VARCHAR(128) NOT NULL,
+  eligible_above_1l BOOLEAN NOT NULL,
+  monthly_upi_volume DECIMAL(12,2) NOT NULL,
+  large_upi_count BIGINT NOT NULL,
+  large_upi_volume DECIMAL(12,2) NOT NULL,
+  at_risk_count BIGINT NOT NULL,
+  at_risk_volume DECIMAL(12,2) NOT NULL,
+  projected_mdr_cost DECIMAL(12,2) NOT NULL,
+  risk_level VARCHAR(16) NOT NULL,
+  why_explanation TEXT NOT NULL,
+  recommended_action VARCHAR(40) NOT NULL,
+  action_title VARCHAR(180) NOT NULL,
+  action_rationale TEXT NOT NULL,
+  merchant_benefit_summary TEXT NOT NULL,
+  projected_retained_monthly_inr DECIMAL(12,2) NOT NULL,
+  compliance_notes VARCHAR(400) NOT NULL,
+  model_used VARCHAR(80) NOT NULL,
+  status VARCHAR(24) NOT NULL,
+  execution_outcome TEXT NULL,
+  created_at DATETIME NOT NULL,
+  decided_at DATETIME NULL,
+  INDEX idx_copilot_merchant_created (merchant_id, created_at)
+);

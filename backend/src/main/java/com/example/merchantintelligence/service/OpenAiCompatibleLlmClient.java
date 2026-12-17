@@ -55,6 +55,11 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
   }
 
   @Override
+  public String modelIdentifier() {
+    return model;
+  }
+
+  @Override
   public Optional<String> generateGroundedAnswer(String systemPrompt, String userPrompt) {
     return generateGroundedAnswer(systemPrompt, List.of(), userPrompt);
   }

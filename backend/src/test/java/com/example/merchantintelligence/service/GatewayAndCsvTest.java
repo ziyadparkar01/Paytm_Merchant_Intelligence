@@ -3,6 +3,7 @@ package com.example.merchantintelligence.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThan;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -179,13 +180,27 @@ class GatewayAndCsvTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.referenceId").isNotEmpty());
 
-    // 4. Import a CSV statement
+    // 4. CSV upload is blocked with 403 until DPDP consent is granted, then succeeds
     String csvBody = """
         reference_id,customer_label,payment_method,payment_channel,amount,status,failure_reason,settlement_status,transaction_time
         CSV-LIVE-01,Ananya@oksbi,UPI,GPAY_UPI,920.00,SUCCESS,,PENDING_SETTLEMENT,2026-12-14T09:15:00
         """;
     MockMultipartFile file = new MockMultipartFile(
         "file", "statement.csv", "text/csv", csvBody.getBytes(StandardCharsets.UTF_8));
+
+    mockMvc.perform(multipart("/api/transactions/import")
+            .file(file)
+            .header("Authorization", authHeader))
+        .andExpect(status().isForbidden());
+
+    mockMvc.perform(post("/api/consent")
+            .header("Authorization", authHeader)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"transactionAnalysisAllowed":true,"anonymizedAiProcessingAllowed":true,"actionRecommendationsAllowed":true}
+                """))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.active").value(true));
 
     mockMvc.perform(multipart("/api/transactions/import")
             .file(file)
@@ -262,7 +277,16 @@ class GatewayAndCsvTest {
                 """))
         .andExpect(status().isForbidden());
 
-    // 8. Second user CAN upload their own CSV into their private workspace even with an overlapping reference_id
+    // 8. Second user grants DPDP consent, then uploads CSV & PDF cleanly into their isolated workspace
+    mockMvc.perform(post("/api/consent")
+            .header("Authorization", otherAuthHeader)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"transactionAnalysisAllowed":true,"anonymizedAiProcessingAllowed":true,"actionRecommendationsAllowed":true}
+                """))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.active").value(true));
+
     MockMultipartFile otherCsv = new MockMultipartFile(
         "file", "other.csv", "text/csv", csvBody.getBytes(StandardCharsets.UTF_8));
     mockMvc.perform(multipart("/api/transactions/import")
@@ -283,6 +307,15 @@ class GatewayAndCsvTest {
         .andExpect(jsonPath("$.provider").value("PDF_IMPORT"))
         .andExpect(jsonPath("$.fetchedCount").value(2))
         .andExpect(jsonPath("$.insertedCount").value(2));
+
+    // 10. Copilot stops cleanly with 503 when LLM_API_KEY is absent, and DELETE /api/consent erases workspace data
+    mockMvc.perform(post("/api/copilot/analyze").header("Authorization", otherAuthHeader))
+        .andExpect(status().isServiceUnavailable());
+
+    mockMvc.perform(delete("/api/consent").header("Authorization", otherAuthHeader))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.revoked").value(true))
+        .andExpect(jsonPath("$.deletedTransactions").value(3));
   }
 
   private byte[] createSampleGpayPdfBytes() throws Exception {

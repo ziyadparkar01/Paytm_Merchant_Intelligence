@@ -715,176 +715,287 @@ function renderReconciliation(recon) {
     .join("") || '<tr><td colspan="5">No settlement batches available.</td></tr>';
 }
 
-async function loadGateways() {
-  const [connections, envStatus] = await Promise.all([
-    apiRequest("/gateways"),
-    apiRequest("/gateways/env-status").catch(() => ({ admin: false, configured: false, keyId: "" })),
-  ]);
-
-  const isAdmin = Boolean(envStatus?.admin);
-  const adminCard = document.getElementById("adminRazorpayCard");
-  const guideCard = document.getElementById("userUploadGuideCard");
-  const syncBtn = document.getElementById("syncGatewayBtn");
-  const switcher = document.getElementById("merchantSwitcher");
-
-  adminCard.classList.toggle("hidden", !isAdmin);
-  guideCard.classList.toggle("hidden", isAdmin);
-  syncBtn.classList.toggle("hidden", !isAdmin);
-  switcher.classList.toggle("hidden", !isAdmin);
-
-  const navTextEl = document.getElementById("navSourcesText");
-  const sideNote = document.getElementById("sidebarEnvNote");
-  const eyebrow = document.getElementById("sourcesEyebrow");
-  const heading = document.getElementById("sourcesHeading");
-  if (isAdmin) {
-    if (navTextEl) navTextEl.textContent = "Razorpay & PDF";
-    sideNote.innerHTML = "&#9679; Admin · Razorpay + PDF";
-    eyebrow.textContent = "ADMIN PORTAL & STATEMENT IMPORT";
-    heading.textContent = "Razorpay History Sync & PDF Statement Upload";
-  } else {
-    if (navTextEl) navTextEl.textContent = "Import PDF";
-    sideNote.innerHTML = "&#9679; Private PDF workspace";
-    eyebrow.textContent = "STATEMENT IMPORT";
-    heading.textContent = "Upload Your Transaction History (PDF)";
-  }
-
-  const activeMerchant = state.session?.user?.activeMerchantId || "PERSONAL";
-
-  const envBox = document.getElementById("envRazorpayBox");
-  const envLabel = document.getElementById("envRazorpayKeyLabel");
-  if (isAdmin && envStatus?.configured && envStatus?.keyId) {
-    envLabel.textContent = `Account: ${envStatus.keyId} (all secrets encrypted server-side)`;
-    envBox.classList.remove("hidden");
-  } else {
-    envBox.classList.add("hidden");
-  }
-
-  // Only the admin user can auto-switch into connected or env-configured Razorpay accounts.
-  if (isAdmin && (activeMerchant === "DEMO_STORE" || activeMerchant.startsWith("USER_")) && !autoSwitchedFromDemo) {
-    const preferredConn = connections.find((c) => c.provider === "RAZORPAY") || connections[0];
-    if (preferredConn) {
-      autoSwitchedFromDemo = true;
-      await switchMerchantWorkspace(preferredConn.merchantId);
-      return;
-    }
-    if (envStatus?.configured) {
-      autoSwitchedFromDemo = true;
-      await handleSyncEnvRazorpay();
-      return;
+async function loadCopilotJourney() {
+  try {
+    const [consent, copilotStatus, recommendations] = await Promise.all([
+      apiRequest("/consent"),
+      apiRequest("/copilot/status"),
+      apiRequest("/copilot/recommendations"),
+    ]);
+    renderConsentCard(consent);
+    renderCopilotStatus(consent, copilotStatus, recommendations);
+    renderCopilotRecommendations(recommendations, copilotStatus);
+    updateJourneyStepper(consent, copilotStatus, recommendations);
+  } catch (err) {
+    const msgEl = document.getElementById("copilotStatusMsg");
+    if (msgEl) {
+      msgEl.textContent = `Could not load Copilot state: ${err.message}`;
     }
   }
+}
 
-  const options = [];
-  if (connections.length === 0 || activeMerchant === "DEMO_STORE" || activeMerchant.startsWith("USER_")) {
-    const fallbackVal = activeMerchant.startsWith("USER_") ? activeMerchant : "PERSONAL";
-    options.push(`<option value="${escapeHtml(fallbackVal)}">Personal Workspace (PDF Upload)</option>`);
-  }
-  connections.forEach((conn) => {
-    const cleanName = maskKeyText(conn.displayName);
-    options.push(
-      `<option value="${escapeHtml(conn.merchantId)}">${escapeHtml(cleanName)} (${escapeHtml(conn.provider)} · ${conn.transactionCount} txns)</option>`
-    );
+function updateJourneyStepper(consent, copilotStatus, recommendations) {
+  const stepper = document.getElementById("journeyStepper");
+  if (!stepper) return;
+
+  const hasConsent = Boolean(consent?.active);
+  const hasTxns = Number(copilotStatus?.merchantCollectionCount || 0) > 0;
+  const latest = recommendations?.[0] || null;
+  const hasDecision = latest && latest.status !== "PENDING_APPROVAL";
+
+  const stepStates = {
+    1: hasConsent ? "done" : "active",
+    2: !hasConsent ? "" : (hasTxns ? "done" : "active"),
+    3: !hasTxns ? "" : (latest ? "done" : "active"),
+    4: !latest ? "" : (hasDecision ? "done" : "active"),
+    5: hasDecision ? "done" : "",
+  };
+
+  stepper.querySelectorAll(".step-pill").forEach((pill) => {
+    const stepNum = pill.dataset.step;
+    pill.classList.remove("active", "done");
+    if (stepStates[stepNum]) {
+      pill.classList.add(stepStates[stepNum]);
+    }
   });
-  switcher.innerHTML = options.join("");
-  switcher.value = activeMerchant;
+}
 
-  const listEl = document.getElementById("connectedGatewaysList");
-  listEl.innerHTML =
-    connections
-      .map((conn) => {
-        const cleanName = maskKeyText(conn.displayName);
-        const statusBadge = conn.active
-          ? '<span class="badge badge-success">ACTIVE</span>'
-          : `<button class="btn-secondary switch-gw-btn" data-merchant="${escapeHtml(conn.merchantId)}" type="button">Use Workspace</button>`;
-        return `
-        <div class="gateway-item">
-          <div>
-            <strong>${escapeHtml(cleanName)} (${escapeHtml(conn.provider)})</strong>
-            <span class="muted">ID: ${escapeHtml(conn.maskedKeyHint || "••••••••")} &middot; ${conn.transactionCount} txns</span>
-          </div>
-          ${statusBadge}
+function renderConsentCard(consent) {
+  const noticeEl = document.getElementById("dpdpPrivacyNotice");
+  const badgeEl = document.getElementById("consentStatusBadge");
+  const headerBadge = document.getElementById("dpdpHeaderBadge");
+  const formWrap = document.getElementById("consentFormWrap");
+  const grantedBox = document.getElementById("consentGrantedBox");
+  const grantedMeta = document.getElementById("consentGrantedMeta");
+  const uploadBtn = document.getElementById("uploadCsvBtn");
+
+  if (noticeEl && consent?.dataPrivacyNotice) {
+    noticeEl.textContent = consent.dataPrivacyNotice;
+  }
+
+  const active = Boolean(consent?.active);
+  if (badgeEl) {
+    badgeEl.textContent = active ? "GRANTED" : "REQUIRED";
+    badgeEl.className = active ? "badge badge-success" : "badge badge-pending";
+  }
+  if (headerBadge) {
+    headerBadge.textContent = active ? "DPDP CONSENT: ACTIVE" : "DPDP CONSENT: PENDING";
+    headerBadge.className = active ? "badge badge-success" : "badge badge-pending";
+  }
+  formWrap?.classList.toggle("hidden", active);
+  grantedBox?.classList.toggle("hidden", !active);
+  if (active && grantedMeta) {
+    const when = consent.grantedAt ? new Date(consent.grantedAt).toLocaleString() : "Active";
+    grantedMeta.textContent = `Version ${consent.consentVersion} · Granted ${when}`;
+  }
+  if (uploadBtn) {
+    uploadBtn.disabled = !active;
+  }
+}
+
+function renderCopilotStatus(consent, status, recommendations) {
+  const uploadBadge = document.getElementById("uploadCountBadge");
+  const aiHeaderBadge = document.getElementById("aiCoreHeaderBadge");
+  const aiCardBadge = document.getElementById("copilotAiBadge");
+  const runBtn = document.getElementById("runCopilotBtn");
+
+  const rowsCount = Number(status?.merchantCollectionCount || 0);
+  if (uploadBadge) {
+    uploadBadge.textContent = `${rowsCount} txns`;
+    uploadBadge.className = rowsCount > 0 ? "badge badge-success" : "badge badge-neutral";
+  }
+
+  const aiReady = Boolean(status?.aiCoreConfigured);
+  const modelName = status?.aiModel || "NONE";
+  if (aiHeaderBadge) {
+    aiHeaderBadge.textContent = aiReady ? `AI CORE: ${modelName}` : "AI CORE: OFFLINE";
+    aiHeaderBadge.className = aiReady ? "badge badge-success" : "badge badge-failed";
+  }
+  if (aiCardBadge) {
+    aiCardBadge.textContent = aiReady ? `AI MODEL: ${modelName}` : "AI MODEL: UNCONFIGURED";
+    aiCardBadge.className = aiReady ? "badge badge-success" : "badge badge-failed";
+  }
+  if (runBtn) {
+    runBtn.disabled = !consent?.active || rowsCount === 0;
+  }
+}
+
+function actionDisplayName(code) {
+  switch (code) {
+    case "UPI_EMI":
+      return "UPI / Credit EMI (>₹2,000)";
+    case "WORKING_CAPITAL_CREDIT":
+      return "Merchant Working Capital Credit";
+    case "INSTANT_SETTLEMENT":
+      return "Same-Day Instant Settlement";
+    case "NO_ACTION_EXEMPT":
+      return "Exempt — Monitor Only";
+    default:
+      return code || "Recommended Action";
+  }
+}
+
+function renderCopilotRecommendations(recommendations, status) {
+  const resultEl = document.getElementById("copilotResultBody");
+  const outcomeCard = document.getElementById("copilotOutcomeCard");
+  const outcomeBody = document.getElementById("copilotOutcomeBody");
+  const outcomeBadge = document.getElementById("copilotOutcomeBadge");
+  if (!resultEl) return;
+
+  if (!recommendations || recommendations.length === 0) {
+    outcomeCard?.classList.add("hidden");
+    const offlineBanner = !status?.aiCoreConfigured
+      ? `<div class="copilot-placeholder" style="border-color:#fca5a5;color:#991b1b;background:#fef2f2;">
+          <strong>AI Core Offline (LLM_API_KEY not configured)</strong><br>
+          Detection, explanation, and recommendations require a live LLM engine and refuse to run with hardcoded fallback rules.
+        </div>`
+      : `<div class="copilot-placeholder">
+          Grant DPDP consent, upload merchant transactions, and click <strong>Run AI Risk Detection</strong> to analyze &gt;&#8377;2,000 cash-flight risk.
         </div>`;
-      })
-      .join("") || '<span class="muted">No Razorpay account connected yet.</span>';
+    resultEl.innerHTML = offlineBanner;
+    return;
+  }
 
-  listEl.querySelectorAll(".switch-gw-btn").forEach((btn) => {
-    btn.addEventListener("click", () => switchMerchantWorkspace(btn.dataset.merchant));
-  });
+  const rec = recommendations[0];
+  const eligBadge = rec.eligibleAbove1L
+    ? '<span class="badge badge-failed">&gt; &#8377;1L/MO ELIGIBLE</span>'
+    : '<span class="badge badge-success">&lt; &#8377;1L/MO EXEMPT</span>';
+  const riskClass = rec.riskLevel === "HIGH" ? "badge-failed" : (rec.riskLevel === "MEDIUM" ? "badge-pending" : "badge-success");
+  const approvalButtons = rec.status === "PENDING_APPROVAL"
+    ? `<div class="copilot-approval-bar">
+        <button id="approveCopilotBtn" class="btn-primary-sm" type="button">Approve &amp; Activate Action</button>
+        <button id="rejectCopilotBtn" class="btn-danger-outline" type="button">Decline Action</button>
+      </div>`
+    : `<div class="copilot-approval-bar"><span class="badge badge-neutral">STATUS: ${escapeHtml(rec.status)}</span></div>`;
+
+  resultEl.innerHTML = `
+    <div class="copilot-metrics">
+      <div class="copilot-kpi">
+        <small>Monthly UPI Run-Rate</small>
+        <strong>${formatCurrency(rec.monthlyUpiVolume)}</strong>
+        ${eligBadge}
+      </div>
+      <div class="copilot-kpi">
+        <small>Large UPI Bucket (&gt;&#8377;2,000)</small>
+        <strong>${formatCurrency(rec.largeUpiVolume)}</strong>
+        <small>${rec.largeUpiCount} transactions</small>
+      </div>
+      <div class="copilot-kpi">
+        <small>AI-Detected At-Risk Payments</small>
+        <strong>${formatCurrency(rec.atRiskVolume)}</strong>
+        <small>${rec.atRiskCount} txns &middot; <span class="badge ${riskClass}">${escapeHtml(rec.riskLevel)} RISK</span></small>
+      </div>
+      <div class="copilot-kpi">
+        <small>Scenario MDR (@0.30%)</small>
+        <strong>${formatCurrency(rec.projectedMdrCost, 2)}</strong>
+        <small>Announced scenario, not live</small>
+      </div>
+    </div>
+
+    <div class="copilot-explain-box">
+      <h4>Why These Payments Are At Risk (${escapeHtml(rec.modelUsed)})</h4>
+      <p>${escapeHtml(rec.whyExplanation)}</p>
+      <small class="muted" style="display:block;margin-top:6px;">${escapeHtml(rec.scenarioNote || "")}</small>
+    </div>
+
+    <div class="copilot-action-card">
+      <div class="copilot-action-head">
+        <span class="badge badge-neutral">${escapeHtml(actionDisplayName(rec.recommendedAction))}</span>
+        <span class="badge badge-success">&#10003; ${escapeHtml(rec.complianceNotes)}</span>
+      </div>
+      <h4>${escapeHtml(rec.actionTitle)}</h4>
+      <p>${escapeHtml(rec.actionRationale)}</p>
+      <p style="margin-top:8px;"><strong>Expected Impact:</strong> ${escapeHtml(rec.merchantBenefitSummary)} (Est. retained digital volume: <strong>${formatCurrency(rec.projectedRetainedMonthlyInr)}/mo</strong>)</p>
+      ${approvalButtons}
+    </div>`;
+
+  document.getElementById("approveCopilotBtn")?.addEventListener("click", () => handleCopilotDecision(rec.id, "approve"));
+  document.getElementById("rejectCopilotBtn")?.addEventListener("click", () => handleCopilotDecision(rec.id, "reject"));
+
+  if (rec.status !== "PENDING_APPROVAL") {
+    outcomeCard?.classList.remove("hidden");
+    if (outcomeBadge) {
+      outcomeBadge.textContent = rec.status === "APPROVED" ? "ACTION ACTIVATED" : "DECLINED";
+      outcomeBadge.className = rec.status === "APPROVED" ? "badge badge-success" : "badge badge-failed";
+    }
+    const decidedWhen = rec.decidedAt ? new Date(rec.decidedAt).toLocaleString() : "";
+    if (outcomeBody) {
+      outcomeBody.innerHTML = `
+        <div class="copilot-explain-box" style="margin-bottom:0;border-left-color:${rec.status === "APPROVED" ? "#16a34a" : "#dc2626"};">
+          <h4>${escapeHtml(actionDisplayName(rec.recommendedAction))} &mdash; ${escapeHtml(rec.status)}</h4>
+          <p>${escapeHtml(rec.executionOutcome || "")}</p>
+          <small class="muted" style="display:block;margin-top:6px;">Merchant decision timestamp: ${escapeHtml(decidedWhen)} &middot; Model: ${escapeHtml(rec.modelUsed)}</small>
+        </div>`;
+    }
+  } else {
+    outcomeCard?.classList.add("hidden");
+  }
 }
 
-async function switchMerchantWorkspace(merchantId) {
-  const statusEl = document.getElementById("gatewayStatusMsg");
-  statusEl.textContent = "Switching merchant workspace...";
+async function handleGrantConsent() {
+  const statusEl = document.getElementById("consentStatusMsg");
+  const analysis = Boolean(document.getElementById("consentAnalysis")?.checked);
+  const aiAnon = Boolean(document.getElementById("consentAiAnon")?.checked);
+  const actions = Boolean(document.getElementById("consentActions")?.checked);
+
+  if (!analysis || !aiAnon || !actions) {
+    statusEl.textContent = "Please accept all three DPDP consent items to proceed.";
+    return;
+  }
+
+  statusEl.textContent = "Recording DPDP consent...";
   try {
-    const updatedProfile = await apiRequest("/gateways/switch", {
+    await apiRequest("/consent", {
       method: "POST",
-      body: JSON.stringify({ merchantId }),
+      body: JSON.stringify({
+        transactionAnalysisAllowed: analysis,
+        anonymizedAiProcessingAllowed: aiAnon,
+        actionRecommendationsAllowed: actions,
+      }),
     });
-    saveSession({ token: state.session.token, user: updatedProfile });
-    aiChatHistory = [];
-    applyUserProfile(updatedProfile);
-    startLiveStream();
-    await loadDashboard();
-    statusEl.textContent = `Active workspace: ${updatedProfile.activeMerchantId}`;
+    statusEl.textContent = "";
+    await loadCopilotJourney();
   } catch (err) {
-    statusEl.textContent = `Switch failed: ${err.message}`;
+    statusEl.textContent = err.message;
   }
 }
 
-async function handleConnectGateway(event) {
-  event.preventDefault();
-  const statusEl = document.getElementById("gatewayStatusMsg");
-  statusEl.textContent = "Connecting gateway and fetching transactions...";
-
-  const provider = document.getElementById("gatewayProvider").value;
-  const merchantId = document.getElementById("gatewayMerchantId").value.trim();
-  const displayName = document.getElementById("gatewayDisplayName").value.trim();
-  const apiSecret = document.getElementById("gatewaySecret").value.trim();
-
+async function handleWithdrawConsent() {
+  const statusEl = document.getElementById("consentStatusMsg");
   try {
-    const result = await apiRequest("/gateways/connect", {
-      method: "POST",
-      body: JSON.stringify({ provider, merchantId, displayName, apiSecret }),
-    });
-    statusEl.textContent = result.message;
-    document.getElementById("gatewaySecret").value = "";
-
-    const profile = await apiRequest("/auth/me");
-    saveSession({ token: state.session.token, user: profile });
-    applyUserProfile(profile);
-    startLiveStream();
+    const res = await apiRequest("/consent", { method: "DELETE" });
+    statusEl.textContent = res.message || "Consent withdrawn & data erased.";
     await loadDashboard();
   } catch (err) {
-    statusEl.textContent = `Connection failed: ${err.message}`;
+    statusEl.textContent = err.message;
   }
 }
 
-async function handleSyncEnvRazorpay() {
-  const statusEl = document.getElementById("gatewayStatusMsg");
-  statusEl.textContent = "Fetching Razorpay transaction history from server credentials...";
+async function handleRunCopilot() {
+  const statusEl = document.getElementById("copilotStatusMsg");
+  const runBtn = document.getElementById("runCopilotBtn");
+  if (runBtn) runBtn.disabled = true;
+  statusEl.textContent = "Sending strictly anonymized telemetry to AI Copilot...";
   try {
-    const result = await apiRequest("/gateways/connect-env", { method: "POST" });
-    statusEl.textContent = result.message;
-
-    const profile = await apiRequest("/auth/me");
-    saveSession({ token: state.session.token, user: profile });
-    applyUserProfile(profile);
-    startLiveStream();
-    await loadDashboard();
+    await apiRequest("/copilot/analyze", { method: "POST", timeoutMs: 35000 });
+    statusEl.textContent = "AI risk detection complete. Review the explanation and approve or decline below.";
+    await loadCopilotJourney();
   } catch (err) {
-    statusEl.textContent = `Fetch failed: ${err.message}`;
+    statusEl.textContent = `AI Copilot halted: ${err.message}`;
+  } finally {
+    if (runBtn) runBtn.disabled = false;
   }
 }
 
-async function handleSyncActiveGateway() {
-  const statusEl = document.getElementById("gatewayStatusMsg");
-  statusEl.textContent = "Syncing gateway transactions...";
+async function handleCopilotDecision(recId, action) {
+  const statusEl = document.getElementById("copilotStatusMsg");
+  statusEl.textContent = action === "approve" ? "Activating merchant action..." : "Recording decision...";
   try {
-    const result = await apiRequest("/gateways/sync", { method: "POST" });
-    statusEl.textContent = result.message;
-    await loadDashboard();
+    await apiRequest(`/copilot/recommendations/${recId}/${action}`, { method: "POST" });
+    statusEl.textContent = "";
+    await loadCopilotJourney();
   } catch (err) {
-    statusEl.textContent = `Sync failed: ${err.message}`;
+    statusEl.textContent = `Decision failed: ${err.message}`;
   }
 }
 
@@ -892,13 +1003,13 @@ async function handleCsvUpload() {
   const fileInput = document.getElementById("csvFileInput");
   const statusEl = document.getElementById("csvStatusMsg");
   if (!fileInput.files || fileInput.files.length === 0) {
-    statusEl.textContent = "Please choose a .pdf statement first.";
+    statusEl.textContent = "Please choose a .csv or .pdf statement first.";
     return;
   }
 
   const formData = new FormData();
   formData.append("file", fileInput.files[0]);
-  statusEl.textContent = "Uploading and extracting transactions from PDF...";
+  statusEl.textContent = "Uploading and validating transactions...";
 
   try {
     const result = await apiRequest("/transactions/import", {
@@ -909,11 +1020,11 @@ async function handleCsvUpload() {
     fileInput.value = "";
     const fileLabel = document.getElementById("csvFileLabel");
     if (fileLabel) {
-      fileLabel.textContent = "No PDF selected · up to 10 MB (2,000 transactions max)";
+      fileLabel.textContent = "No file selected · .csv (up to 500 rows) or .pdf (up to 2,000 rows)";
     }
     await loadDashboard();
   } catch (err) {
-    statusEl.textContent = `PDF import failed: ${err.message}`;
+    statusEl.textContent = `Upload failed: ${err.message}`;
   }
 }
 
@@ -951,7 +1062,7 @@ async function loadDashboard() {
     renderPaymentMixChart(insights.paymentMethodTotals);
     renderSmartAnalytics(smartAnalytics);
     renderReconciliation(reconciliation);
-    await loadGateways();
+    await loadCopilotJourney();
     await loadTransactions();
     await loadAiSummary();
   } catch (err) {
@@ -963,11 +1074,11 @@ async function loadDashboard() {
 }
 
 const VIEW_META = {
+  copilot: { eyebrow: "PAYTM MERCHANT COPILOT", title: "AI Retention Copilot" },
   overview: { eyebrow: "MERCHANT WORKSPACE", title: "Overview" },
-  sources: { eyebrow: "DATA SOURCES", title: "Import PDF & Connections" },
-  analytics: { eyebrow: "INTELLIGENCE", title: "Smart Analytics & Reconciliation" },
+  analytics: { eyebrow: "INTELLIGENCE", title: "Analytics & Reconciliation" },
   transactions: { eyebrow: "EXPLORER", title: "Transactions" },
-  "ai-studio": { eyebrow: "AI FINANCIAL STUDIO", title: "AI Summary & Interactive Chat" },
+  "ai-studio": { eyebrow: "FINANCIAL INSIGHTS", title: "Transaction Chat" },
 };
 
 function activateView(viewName) {
@@ -1210,15 +1321,12 @@ window.addEventListener("hashchange", () => {
 });
 
 const initialHash = window.location.hash.replace(/^#/, "");
-activateView(VIEW_META[initialHash] ? initialHash : "overview");
+activateView(VIEW_META[initialHash] ? initialHash : "copilot");
 
-document.getElementById("syncGatewayBtn").addEventListener("click", handleSyncActiveGateway);
-document.getElementById("merchantSwitcher").addEventListener("change", (e) => {
-  switchMerchantWorkspace(e.target.value);
-});
-document.getElementById("connectGatewayForm").addEventListener("submit", handleConnectGateway);
-document.getElementById("uploadCsvBtn").addEventListener("click", handleCsvUpload);
-document.getElementById("syncEnvRazorpayBtn").addEventListener("click", handleSyncEnvRazorpay);
+document.getElementById("grantConsentBtn")?.addEventListener("click", handleGrantConsent);
+document.getElementById("withdrawConsentBtn")?.addEventListener("click", handleWithdrawConsent);
+document.getElementById("runCopilotBtn")?.addEventListener("click", handleRunCopilot);
+document.getElementById("uploadCsvBtn")?.addEventListener("click", handleCsvUpload);
 
 const csvInputEl = document.getElementById("csvFileInput");
 const csvDropzoneEl = document.getElementById("csvDropzone");
@@ -1227,7 +1335,7 @@ const csvFileLabelEl = document.getElementById("csvFileLabel");
 function updateSelectedCsvLabel(file) {
   if (!csvFileLabelEl) return;
   if (!file) {
-    csvFileLabelEl.textContent = "No PDF selected · up to 10 MB (2,000 transactions max)";
+    csvFileLabelEl.textContent = "No file selected · .csv (up to 500 rows) or .pdf (up to 2,000 rows)";
     return;
   }
   const kb = Math.max(1, Math.round(file.size / 1024));
