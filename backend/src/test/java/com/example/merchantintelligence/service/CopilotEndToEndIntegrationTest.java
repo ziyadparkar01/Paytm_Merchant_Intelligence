@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.example.merchantintelligence.model.CopilotRecommendation;
 import com.example.merchantintelligence.model.MerchantUser;
+import com.example.merchantintelligence.repository.CopilotRecommendationRepository;
 import com.example.merchantintelligence.repository.MerchantUserRepository;
 import com.example.merchantintelligence.security.JwtSessionService;
 import com.example.merchantintelligence.security.SecretCryptoService;
@@ -43,6 +44,9 @@ class CopilotEndToEndIntegrationTest {
 
   @Autowired
   private MerchantUserRepository userRepository;
+
+  @Autowired
+  private CopilotRecommendationRepository recRepository;
 
   @Test
   void rejectsUrlQueryTokenAuthAndRequiresIndependentEncryptionKey() {
@@ -115,6 +119,19 @@ class CopilotEndToEndIntegrationTest {
         .andExpect(jsonPath("$.rowErrors[0]").value(org.hamcrest.Matchers.containsString("Row 3")))
         .andExpect(jsonPath("$.normalizedSource").value("PAYTM_MERCHANT_CSV"));
 
+    // Verify legacy recommendation rows with NULL ML fields deserialize cleanly without HTTP 500
+    CopilotRecommendation legacyRow = new CopilotRecommendation(
+        "USER_e2e_fresh", "E2E-FRESH-SUB", true,
+        new java.math.BigDecimal("120000.00"), 3, new java.math.BigDecimal("15000.00"),
+        3, new java.math.BigDecimal("15000.00"), new java.math.BigDecimal("45.00"), "HIGH",
+        "Legacy explanation", "UPI_EMI", "Legacy action", "Legacy rationale", "Legacy benefit",
+        new java.math.BigDecimal("10000.00"), "Compliant", "legacy-model", LocalDateTime.now());
+    recRepository.save(legacyRow);
+    mockMvc.perform(get("/api/copilot/recommendations").header("Authorization", demoAuth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].anomalyDetected").value(false))
+        .andExpect(jsonPath("$[0].anomalyScore").value(0.0));
+
     // 6. Run Java ML Copilot analysis & inspect recommendation transparency
     MvcResult analyzeRes = mockMvc.perform(post("/api/copilot/analyze").header("Authorization", demoAuth))
         .andExpect(status().isOk())
@@ -182,11 +199,11 @@ class CopilotEndToEndIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value(CopilotRecommendation.STATUS_REJECTED));
 
-    // 10. Clean up consent + workspace data at end
+    // 10. Clean up consent + workspace data at end (1 legacy + 2 analyzed recommendations = 3)
     mockMvc.perform(delete("/api/consent").header("Authorization", demoAuth))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.revoked").value(true))
         .andExpect(jsonPath("$.deletedTransactions").value(3))
-        .andExpect(jsonPath("$.deletedRecommendations").value(2));
+        .andExpect(jsonPath("$.deletedRecommendations").value(3));
   }
 }

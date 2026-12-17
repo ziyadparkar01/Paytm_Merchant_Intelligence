@@ -5,6 +5,8 @@ import com.example.merchantintelligence.exception.AiCoreUnavailableException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -19,6 +21,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+  private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
   @ExceptionHandler(MethodArgumentNotValidException.class)
   public ResponseEntity<ApiErrorResponse> handleValidation(
@@ -79,9 +83,10 @@ public class GlobalExceptionHandler {
   public ResponseEntity<ApiErrorResponse> handleUnexpected(
       Exception ex,
       HttpServletRequest request) {
+    log.error("Unhandled exception on {} {}", request.getMethod(), request.getRequestURI(), ex);
     return buildError(
         HttpStatus.INTERNAL_SERVER_ERROR,
-        "An unexpected server error occurred. Please try again.",
+        "An unexpected server error occurred (" + ex.getClass().getSimpleName() + "). Please try again.",
         request);
   }
 

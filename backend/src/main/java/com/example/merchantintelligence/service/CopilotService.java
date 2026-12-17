@@ -171,18 +171,18 @@ public class CopilotService {
     );
 
     entity.enrichMlAnalysis(
-        prediction.merchantSegment(),
-        prediction.opportunityType(),
+        truncate(prediction.merchantSegment(), 64),
+        truncate(prediction.opportunityType(), 64),
         prediction.anomalous(),
-        prediction.anomalyScore(),
-        prediction.opportunityConfidence(),
-        BigDecimal.valueOf(prediction.projected30dVolumeInr()).setScale(2, RoundingMode.HALF_UP),
-        BigDecimal.valueOf(prediction.forecastLowerInr()).setScale(2, RoundingMode.HALF_UP),
-        BigDecimal.valueOf(prediction.forecastUpperInr()).setScale(2, RoundingMode.HALF_UP),
+        Double.isFinite(prediction.anomalyScore()) ? prediction.anomalyScore() : 0.0,
+        Double.isFinite(prediction.opportunityConfidence()) ? prediction.opportunityConfidence() : 0.5,
+        safeMoney(prediction.projected30dVolumeInr()),
+        safeMoney(prediction.forecastLowerInr()),
+        safeMoney(prediction.forecastUpperInr()),
         toJson(observedFacts),
         toJson(possibleExplanations),
         toJson(prediction.topZScoreDrivers()),
-        prediction.modelVersion(),
+        truncate(prediction.modelVersion(), 32),
         now
     );
 
@@ -505,6 +505,20 @@ public class CopilotService {
   private MerchantUser loadUser(String ownerSub) {
     return userRepo.findByGoogleSub(ownerSub)
         .orElseThrow(() -> new IllegalArgumentException("Authenticated user not found."));
+  }
+
+  private BigDecimal safeMoney(double value) {
+    if (!Double.isFinite(value) || value < 0.0) {
+      return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+    }
+    return BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP);
+  }
+
+  private String truncate(String val, int maxLen) {
+    if (val == null || val.length() <= maxLen) {
+      return val;
+    }
+    return val.substring(0, maxLen);
   }
 
   private String toJson(Object value) {

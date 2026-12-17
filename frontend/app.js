@@ -694,24 +694,34 @@ function renderReconciliation(recon) {
 }
 
 async function loadCopilotJourney() {
-  try {
-    const [consent, copilotStatus, recommendations, modelInfo] = await Promise.all([
-      apiRequest("/consent"),
-      apiRequest("/copilot/status"),
-      apiRequest("/copilot/recommendations"),
-      apiRequest("/copilot/model-info").catch(() => null),
-    ]);
+  const msgEl = document.getElementById("copilotStatusMsg");
+  const [consentRes, statusRes, recsRes, modelRes] = await Promise.allSettled([
+    apiRequest("/consent"),
+    apiRequest("/copilot/status"),
+    apiRequest("/copilot/recommendations"),
+    apiRequest("/copilot/model-info"),
+  ]);
+
+  const consent = consentRes.status === "fulfilled" ? consentRes.value : null;
+  const copilotStatus = statusRes.status === "fulfilled" ? statusRes.value : null;
+  const recommendations = recsRes.status === "fulfilled" ? recsRes.value : [];
+  const modelInfo = modelRes.status === "fulfilled" ? modelRes.value : null;
+
+  if (consent) {
     renderConsentCard(consent);
-    renderCopilotStatus(consent, copilotStatus, recommendations);
-    renderMerchantOverviewStrip(copilotStatus, latestWorkspaceSnapshot);
-    renderCopilotRecommendations(recommendations, copilotStatus);
-    renderTransparencyPanel(modelInfo, recommendations?.[0] || null);
-    updateJourneyStepper(consent, copilotStatus, recommendations);
-  } catch (err) {
-    const msgEl = document.getElementById("copilotStatusMsg");
-    if (msgEl) {
-      msgEl.textContent = `Could not load Copilot state: ${err.message}`;
-    }
+  }
+  renderCopilotStatus(consent, copilotStatus, recommendations);
+  renderMerchantOverviewStrip(copilotStatus, latestWorkspaceSnapshot);
+  renderCopilotRecommendations(recommendations, copilotStatus);
+  renderTransparencyPanel(modelInfo, recommendations?.[0] || null);
+  updateJourneyStepper(consent, copilotStatus, recommendations);
+
+  const errors = [];
+  if (consentRes.status === "rejected") errors.push(`Consent: ${consentRes.reason?.message}`);
+  if (statusRes.status === "rejected") errors.push(`Status: ${statusRes.reason?.message}`);
+  if (recsRes.status === "rejected") errors.push(`Recommendations: ${recsRes.reason?.message}`);
+  if (msgEl) {
+    msgEl.textContent = errors.length ? `Could not load full Copilot state (${errors.join(" | ")})` : "";
   }
 }
 
@@ -1120,8 +1130,10 @@ async function handleRunCopilot() {
   statusEl.textContent = "Sending strictly anonymized telemetry to AI Copilot...";
   try {
     await apiRequest("/copilot/analyze", { method: "POST", timeoutMs: 35000 });
-    statusEl.textContent = "AI risk detection complete. Review the explanation and approve or decline below.";
     await loadCopilotJourney();
+    if (!statusEl.textContent) {
+      statusEl.textContent = "AI analysis complete. Review observed facts, hypotheses, and approve or decline below.";
+    }
   } catch (err) {
     statusEl.textContent = `AI Copilot halted: ${err.message}`;
   } finally {
@@ -1217,15 +1229,17 @@ async function loadDashboard() {
     renderPaymentMixChart(insights.paymentMethodTotals);
     renderSmartAnalytics(smartAnalytics);
     renderReconciliation(reconciliation);
-    await loadCopilotJourney();
-    await loadTransactions();
-    await loadAiSummary();
   } catch (err) {
     const summaryEl = document.getElementById("aiSummaryAnswer");
     if (summaryEl) {
       summaryEl.textContent = `Could not load backend data: ${err.message}`;
     }
   }
+  await Promise.allSettled([
+    loadCopilotJourney(),
+    loadTransactions(),
+    loadAiSummary(),
+  ]);
 }
 
 const VIEW_META = {

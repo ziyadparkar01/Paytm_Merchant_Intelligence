@@ -107,13 +107,13 @@ public class CopilotRecommendation {
   private String opportunityType;
 
   @Column(name = "anomaly_detected")
-  private boolean anomalyDetected;
+  private Boolean anomalyDetected;
 
   @Column(name = "anomaly_score")
-  private double anomalyScore;
+  private Double anomalyScore;
 
   @Column(name = "confidence_score")
-  private double confidenceScore;
+  private Double confidenceScore;
 
   @Column(name = "projected_30d_volume_inr", precision = 12, scale = 2)
   private BigDecimal projected30dVolumeInr;
@@ -269,9 +269,9 @@ public class CopilotRecommendation {
   public LocalDateTime getDecidedAt() { return decidedAt; }
   public String getMlSegment() { return mlSegment; }
   public String getOpportunityType() { return opportunityType; }
-  public boolean isAnomalyDetected() { return anomalyDetected; }
-  public double getAnomalyScore() { return anomalyScore; }
-  public double getConfidenceScore() { return confidenceScore; }
+  public boolean isAnomalyDetected() { return Boolean.TRUE.equals(anomalyDetected); }
+  public double getAnomalyScore() { return anomalyScore != null ? anomalyScore : 0.0; }
+  public double getConfidenceScore() { return confidenceScore != null ? confidenceScore : 0.0; }
   public BigDecimal getProjected30dVolumeInr() { return projected30dVolumeInr; }
   public BigDecimal getForecastLowerInr() { return forecastLowerInr; }
   public BigDecimal getForecastUpperInr() { return forecastUpperInr; }
