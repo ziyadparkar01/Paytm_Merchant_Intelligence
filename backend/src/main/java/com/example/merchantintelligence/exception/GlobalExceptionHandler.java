@@ -65,6 +65,20 @@ public class GlobalExceptionHandler {
     return buildError(HttpStatus.FORBIDDEN, ex.getMessage(), request);
   }
 
+  @ExceptionHandler(InvalidLifecycleTransitionException.class)
+  public ResponseEntity<ApiErrorResponse> handleInvalidLifecycleTransition(
+      InvalidLifecycleTransitionException ex,
+      HttpServletRequest request) {
+    return buildError(HttpStatus.CONFLICT, ex.getMessage(), request);
+  }
+
+  @ExceptionHandler(jakarta.persistence.EntityNotFoundException.class)
+  public ResponseEntity<ApiErrorResponse> handleEntityNotFound(
+      jakarta.persistence.EntityNotFoundException ex,
+      HttpServletRequest request) {
+    return buildError(HttpStatus.NOT_FOUND, ex.getMessage(), request);
+  }
+
   @ExceptionHandler(AiCoreUnavailableException.class)
   public ResponseEntity<ApiErrorResponse> handleAiUnavailable(
       AiCoreUnavailableException ex,

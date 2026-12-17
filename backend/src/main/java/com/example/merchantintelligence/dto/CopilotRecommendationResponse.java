@@ -72,7 +72,9 @@ public record CopilotRecommendationResponse(
     LocalDateTime activatedAt,
     LocalDateTime completedAt,
     String lastActionBy,
-    List<LifecycleTransition> transitionHistory
+    List<LifecycleTransition> transitionHistory,
+    String supportingEvidence,
+    BigDecimal largeUpiExposureInr
 ) {
 
   public record EvidenceSnapshot(
@@ -161,7 +163,9 @@ public record CopilotRecommendationResponse(
         entity.getActivatedAt(),
         entity.getCompletedAt(),
         entity.getLastActionBy(),
-        history
+        history,
+        entity.getSupportingEvidence() != null ? entity.getSupportingEvidence() : entity.getActionRationale(),
+        entity.getLargeUpiExposureInr() != null ? entity.getLargeUpiExposureInr() : BigDecimal.ZERO
     );
   }
 

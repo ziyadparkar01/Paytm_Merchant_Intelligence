@@ -206,7 +206,7 @@ class CopilotServiceTest {
 
     CopilotRecommendationResponse rec = copilotService.analyzeAndRecommend(SUB);
 
-    assertThat(rec.recommendedAction()).isEqualTo("NO_ACTION_EXEMPT");
+    assertThat(rec.recommendedAction()).isEqualTo("INSUFFICIENT_DATA");
     assertThat(rec.riskLevel()).isEqualTo("LOW");
     assertThat(rec.actionTitle()).contains("Insufficient Data");
     assertThat(rec.projectedRetainedMonthlyInr()).isEqualByComparingTo("0.00");

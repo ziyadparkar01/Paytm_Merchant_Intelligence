@@ -82,18 +82,22 @@
 
     <div class="view-section active-view" data-view="copilot">
       <div class="journey-stepper" id="journeyStepper">
-        <div class="step-pill active" data-step="1"><span>1</span> DPDP Consent</div>
-        <div class="step-pill" data-step="2"><span>2</span> Upload Ledger</div>
-        <div class="step-pill" data-step="3"><span>3</span> AI Risk &amp; Why</div>
-        <div class="step-pill" data-step="4"><span>4</span> Approve Action</div>
-        <div class="step-pill" data-step="5"><span>5</span> Outcome</div>
+        <div class="step-pill" data-step="1"><span>1</span> Upload Ledger</div>
+        <div class="step-pill" data-step="2"><span>2</span> Validation</div>
+        <div class="step-pill" data-step="3"><span>3</span> Run Analysis</div>
+        <div class="step-pill" data-step="4"><span>4</span> Business Answers</div>
+        <div class="step-pill" data-step="5"><span>5</span> Evidence</div>
+        <div class="step-pill" data-step="6"><span>6</span> Review Action</div>
+        <div class="step-pill" data-step="7"><span>7</span> Compare Options</div>
+        <div class="step-pill" data-step="8"><span>8</span> Approve / Decline</div>
+        <div class="step-pill" data-step="9"><span>9</span> Decision Recorded</div>
       </div>
 
       <div class="grid">
         <section class="panel" id="dpdpConsentCard">
           <div class="panel-head">
             <div>
-              <small>STEP 1 &middot; DPDP ACT COMPLIANCE</small>
+              <small>PREREQUISITE &middot; DPDP ACT COMPLIANCE</small>
               <h3>Merchant Data Consent</h3>
             </div>
             <span id="consentStatusBadge" class="badge badge-pending">NOT GRANTED</span>
@@ -131,7 +135,7 @@
         <section class="panel" id="copilotUploadCard">
           <div class="panel-head">
             <div>
-              <small>STEP 2 &middot; PAYTM MERCHANT LEDGER</small>
+              <small>STEP 1 &middot; UPLOAD TRANSACTION DATA</small>
               <h3>Upload Merchant Transactions</h3>
             </div>
             <span id="uploadCountBadge" class="badge badge-neutral">0 rows</span>
@@ -154,10 +158,21 @@
         </section>
       </div>
 
+      <section class="panel hidden" id="copilotValidationCard">
+        <div class="panel-head">
+          <div>
+            <small>STEP 2 &middot; VALIDATION RESULTS</small>
+            <h3>What We Found In Your File</h3>
+          </div>
+          <span id="validationStatusBadge" class="badge badge-neutral">AWAITING UPLOAD</span>
+        </div>
+        <div id="copilotValidationBody"><div class="muted">Upload a ledger to see how many rows we could read, how many we skipped, and why.</div></div>
+      </section>
+
       <section class="panel hidden" id="copilotMerchantOverview">
         <div class="panel-head">
           <div>
-            <small>STEP 3 &middot; MERCHANT HEALTH OVERVIEW</small>
+            <small>STEP 4 &middot; MERCHANT HEALTH OVERVIEW</small>
             <h3>Business Health, Payment Mix &amp; Settlement Summary</h3>
           </div>
           <span id="overviewHealthBadge" class="badge badge-neutral">LEDGER READY</span>
@@ -179,13 +194,14 @@
         </div>
         <div id="copilotDataQualityBody">
           <div class="muted">Upload merchant transactions to inspect missing timestamps, duplicates, settlement completeness, and reliability checks.</div>
+          <div id="copilotDataQualityImpact" class="reliability-note hidden"></div>
         </div>
       </section>
 
       <section class="panel" id="copilotAnalysisCard">
         <div class="panel-head">
           <div>
-            <small>STEP 4 &middot; BUSINESS INSIGHTS, EVIDENCE &amp; DECISION ENGINE</small>
+            <small>STEP 3 &middot; RUN BUSINESS ANALYSIS</small>
             <h3>Merchant Growth Insights &amp; Recommended Action</h3>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -201,15 +217,98 @@
         </div>
       </section>
 
+      <section class="panel hidden" id="copilotBusinessAnswersCard">
+        <div class="panel-head">
+          <div>
+            <small>STEP 4 &middot; BUSINESS ANSWERS (PLAIN LANGUAGE)</small>
+            <h3>What This Means For Your Shop</h3>
+          </div>
+          <span id="businessAnswersBadge" class="badge badge-neutral">AWAITING ANALYSIS</span>
+        </div>
+        <div id="copilotBusinessAnswersBody"></div>
+      </section>
+
+      <section class="panel hidden" id="copilotEvidenceCard">
+        <div class="panel-head">
+          <div>
+            <small>STEP 5 &middot; SUPPORTING EVIDENCE</small>
+            <h3>Why We Say That &mdash; The Evidence Behind Each Answer</h3>
+          </div>
+          <span id="evidenceConfidenceBadge" class="badge badge-neutral">EVIDENCE: &mdash;</span>
+        </div>
+        <div id="copilotEvidenceBody"></div>
+      </section>
+
+      <section class="panel hidden" id="copilotActionReviewCard">
+        <div class="panel-head">
+          <div>
+            <small>STEP 6 &middot; RECOMMENDED ACTION FOR REVIEW</small>
+            <h3>Our Suggested Next Step &mdash; Your Decision</h3>
+          </div>
+          <span id="actionReviewBadge" class="badge badge-neutral">AWAITING REVIEW</span>
+        </div>
+        <div id="copilotActionReviewBody"></div>
+        <div id="copilotDecisionBar" class="copilot-approval-bar hidden">
+          <button id="approveCopilotBtn" class="btn-primary-sm" type="button">Approve This Action</button>
+          <button id="rejectCopilotBtn" class="btn-danger-outline" type="button">Decline This Action</button>
+          <span id="decisionHint" class="muted"></span>
+        </div>
+        <div id="copilotLifecycleBar" class="copilot-approval-bar hidden"></div>
+      </section>
+
+      <section class="panel hidden" id="copilotComparisonCard">
+        <div class="panel-head">
+          <div>
+            <small>STEP 7 &middot; COMPARE YOUR OPTIONS</small>
+            <h3>Other Actions We Considered</h3>
+          </div>
+          <span id="comparisonPreferredBadge" class="badge badge-neutral">PREFERRED: &mdash;</span>
+        </div>
+        <div id="copilotComparisonBody"></div>
+      </section>
+
       <section class="panel hidden" id="copilotOutcomeCard">
         <div class="panel-head">
           <div>
-            <small>STEP 5 &middot; DECISION AUDIT TRAIL &amp; OUTCOME</small>
+            <small>STEP 9 &middot; DECISION RECORDED &amp; AUDIT TRAIL</small>
             <h3>Decision Lifecycle &amp; Outcome Audit Log</h3>
           </div>
           <span id="copilotOutcomeBadge" class="badge badge-success">APPROVED</span>
         </div>
-        <div id="copilotOutcomeBody"></div>
+        <div id="copilotOutcomeBody">
+          <div id="decisionRecordedBanner" class="decision-confirmation hidden"></div>
+        </div>
+      </section>
+
+      <section class="panel hidden" id="copilotImpactCard">
+        <div class="panel-head">
+          <div>
+            <small>PHASE 3 &middot; BEFORE / AFTER VERIFICATION</small>
+            <h3>Impact Measurement &amp; Post-Intervention Tracking</h3>
+          </div>
+          <span id="impactStatusBadge" class="badge badge-neutral">PENDING</span>
+        </div>
+        <div id="copilotImpactBody" class="impact-sections">
+          <div id="impactBaselineSection" class="impact-subsection"></div>
+          <div id="impactInterventionSection" class="impact-subsection"></div>
+          <div id="impactUploadSection" class="impact-subsection">
+            <h4>C. Post-Intervention CSV Upload &amp; Measurement</h4>
+            <p id="impactUploadGuidance" class="muted"></p>
+            <div class="impact-upload-controls">
+              <input type="file" id="postCsvFileInput" accept=".csv" />
+              <button id="uploadPostCsvBtn" type="button" class="btn-secondary">Upload Post-Intervention CSV</button>
+              <button id="measureImpactBtn" type="button" class="btn-primary-sm">Measure Before/After Impact</button>
+            </div>
+            <div id="postCsvStatusMsg" class="status-msg" role="status" aria-live="polite"></div>
+            <div id="postCsvErrorList" class="csv-error-list hidden"></div>
+            <div id="postCsvUploadSummary"></div>
+          </div>
+          <div id="impactComparabilityBanner" class="impact-subsection hidden"></div>
+          <div id="impactComparisonSection" class="impact-subsection"></div>
+          <div id="impactInterpretationSection" class="impact-subsection"></div>
+          <div id="impactForecastSection" class="impact-subsection"></div>
+          <div id="impactHistorySection" class="impact-subsection"></div>
+        </div>
       </section>
 
       <section class="panel" id="copilotTransparencyCard">

@@ -11,8 +11,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.example.merchantintelligence.model.CopilotRecommendation;
 import com.example.merchantintelligence.model.MerchantUser;
+import com.example.merchantintelligence.model.LifecycleAudit;
 import com.example.merchantintelligence.repository.CopilotRecommendationRepository;
+import com.example.merchantintelligence.repository.LifecycleAuditRepository;
 import com.example.merchantintelligence.repository.MerchantUserRepository;
+import com.example.merchantintelligence.repository.RecommendationEvidenceRepository;
 import com.example.merchantintelligence.security.JwtSessionService;
 import com.example.merchantintelligence.security.SecretCryptoService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -47,6 +50,12 @@ class CopilotEndToEndIntegrationTest {
 
   @Autowired
   private CopilotRecommendationRepository recRepository;
+
+  @Autowired
+  private RecommendationEvidenceRepository evidenceRepository;
+
+  @Autowired
+  private LifecycleAuditRepository auditRepository;
 
   @Test
   void rejectsUrlQueryTokenAuthAndRequiresIndependentEncryptionKey() {
@@ -205,5 +214,102 @@ class CopilotEndToEndIntegrationTest {
         .andExpect(jsonPath("$.revoked").value(true))
         .andExpect(jsonPath("$.deletedTransactions").value(3))
         .andExpect(jsonPath("$.deletedRecommendations").value(3));
+  }
+
+  @Test
+  void phase2InsightsAreConsentGatedOwnerScopedAndErasedWithConsent() throws Exception {
+    String sub = "PHASE2-INSIGHTS-SUB";
+    String mid = "USER_phase2_insights";
+    String email = "phase2@merchant.local";
+    MerchantUser user = userRepository.findByGoogleSub(sub)
+        .orElseGet(() -> {
+          MerchantUser u = new MerchantUser(
+              sub, email, "Phase 2 Merchant", null, "Phase 2 Electronics", "GOOGLE",
+              LocalDateTime.now(), LocalDateTime.now());
+          u.switchActiveMerchant(mid, "Phase 2 Electronics");
+          return userRepository.save(u);
+        });
+    String auth = "Bearer " + jwtSessionService.issueToken(user);
+
+    // Consent gate: all new read APIs are forbidden before DPDP consent.
+    mockMvc.perform(get("/api/copilot/insights/data-quality").header("Authorization", auth))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/copilot/recommendations/999999/comparison").header("Authorization", auth))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/copilot/recommendations/999999/evidence").header("Authorization", auth))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/copilot/recommendations/999999/audit").header("Authorization", auth))
+        .andExpect(status().isForbidden());
+
+    mockMvc.perform(post("/api/consent")
+            .header("Authorization", auth)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"transactionAnalysisAllowed":true,"anonymizedAiProcessingAllowed":true,"actionRecommendationsAllowed":true}
+                """))
+        .andExpect(status().isOk());
+
+    MockMultipartFile csv = new MockMultipartFile(
+        "file", "phase2_ledger.csv", "text/csv",
+        """
+        reference_id,customer_label,payment_method,payment_channel,amount,status,transaction_time
+        P2-1,Buyer-01,UPI,PAYTM_UPI_QR,4500.00,SUCCESS,2026-11-01T11:00:00
+        P2-2,Buyer-02,UPI,PAYTM_UPI_QR,8800.00,FAILED,UPI_LIMIT_EXCEEDED,2026-11-02T14:00:00
+        P2-3,Buyer-03,UPI,PAYTM_UPI_QR,1200.00,SUCCESS,2026-11-03T11:00:00
+        P2-4,Buyer-04,UPI,PAYTM_UPI_QR,6200.00,SUCCESS,2026-11-04T11:00:00
+        """.getBytes(StandardCharsets.UTF_8));
+    mockMvc.perform(multipart("/api/transactions/import").file(csv).header("Authorization", auth))
+        .andExpect(status().isOk());
+
+    MvcResult analyzed = mockMvc.perform(post("/api/copilot/analyze").header("Authorization", auth))
+        .andExpect(status().isOk())
+        .andReturn();
+    com.fasterxml.jackson.databind.JsonNode body =
+        objectMapper.readTree(analyzed.getResponse().getContentAsString());
+    long recId = body.get("id").asLong();
+    assertThat(body.get("supportingEvidence").asText()).isNotBlank();
+
+    // All four new endpoints return 200 with consent.
+    mockMvc.perform(get("/api/copilot/insights/data-quality").header("Authorization", auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.thresholds").isMap())
+        .andExpect(jsonPath("$.analysisAllowed").exists());
+    mockMvc.perform(get("/api/copilot/recommendations/" + recId + "/comparison").header("Authorization", auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.alternatives").isArray());
+    MvcResult evidenceRes = mockMvc.perform(
+            get("/api/copilot/recommendations/" + recId + "/evidence").header("Authorization", auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.evidenceItems").isArray())
+        .andExpect(jsonPath("$.immutableSnapshotJson").exists())
+        .andReturn();
+    assertThat(objectMapper.readTree(evidenceRes.getResponse().getContentAsString())
+        .get("immutableSnapshotJson").asText()).isNotBlank();
+    mockMvc.perform(get("/api/copilot/recommendations/" + recId + "/audit").header("Authorization", auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[0].toStatus").value(CopilotRecommendation.STATUS_PENDING))
+        .andExpect(jsonPath("$[0].actor").value(email));
+
+    java.util.List<LifecycleAudit> audits =
+        auditRepository.findByRecommendationIdAndOwnerSubOrderByOccurredAtAsc(recId, sub);
+    assertThat(audits).isNotEmpty();
+    assertThat(audits.get(0).getActor()).isEqualTo(email);
+    assertThat(audits.get(0).getModelVersion()).isNotNull();
+    assertThat(evidenceRepository.findByRecommendationIdAndOwnerSub(recId, sub)).isPresent();
+
+    // Withdrawing consent erases evidence + audit projections and re-locks the read APIs.
+    mockMvc.perform(delete("/api/consent").header("Authorization", auth))
+        .andExpect(status().isOk());
+    assertThat(evidenceRepository.findByRecommendationIdAndOwnerSub(recId, sub)).isEmpty();
+    assertThat(auditRepository.findByRecommendationIdAndOwnerSubOrderByOccurredAtAsc(recId, sub)).isEmpty();
+
+    mockMvc.perform(get("/api/copilot/insights/data-quality").header("Authorization", auth))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/copilot/recommendations/" + recId + "/comparison").header("Authorization", auth))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/copilot/recommendations/" + recId + "/evidence").header("Authorization", auth))
+        .andExpect(status().isForbidden());
+    mockMvc.perform(get("/api/copilot/recommendations/" + recId + "/audit").header("Authorization", auth))
+        .andExpect(status().isForbidden());
   }
 }

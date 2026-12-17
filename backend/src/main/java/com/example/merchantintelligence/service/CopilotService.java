@@ -3,9 +3,15 @@ package com.example.merchantintelligence.service;
 import com.example.merchantintelligence.dto.CopilotRecommendationResponse;
 import com.example.merchantintelligence.dto.CopilotRecommendationResponse.EvidenceSnapshot;
 import com.example.merchantintelligence.dto.CopilotStatusResponse;
+import com.example.merchantintelligence.dto.DataQualityPanelResponse;
+import com.example.merchantintelligence.dto.EvidenceItem;
+import com.example.merchantintelligence.dto.LifecycleAuditResponse;
 import com.example.merchantintelligence.dto.MerchantIntelligencePayload.DataQualityReport;
 import com.example.merchantintelligence.dto.MerchantIntelligencePayload.HistoricalSelfComparison;
 import com.example.merchantintelligence.dto.MerchantIntelligencePayload.LifecycleTransition;
+import com.example.merchantintelligence.dto.MerchantIntelligencePayload.RecommendationComparison;
+import com.example.merchantintelligence.dto.MerchantIntelligencePayload.StructuredEvidence;
+import com.example.merchantintelligence.dto.RecommendationEvidenceResponse;
 import com.example.merchantintelligence.exception.AiCoreUnavailableException;
 import com.example.merchantintelligence.ml.MerchantFeatureExtractor;
 import com.example.merchantintelligence.ml.MerchantFeatures;
@@ -13,15 +19,19 @@ import com.example.merchantintelligence.ml.MlModelRegistry;
 import com.example.merchantintelligence.ml.MlPrediction;
 import com.example.merchantintelligence.ml.ModelManifest;
 import com.example.merchantintelligence.model.CopilotRecommendation;
+import com.example.merchantintelligence.model.LifecycleAudit;
 import com.example.merchantintelligence.model.MerchantUser;
+import com.example.merchantintelligence.model.RecommendationEvidence;
 import com.example.merchantintelligence.model.Transaction;
 import com.example.merchantintelligence.repository.CopilotRecommendationRepository;
 import com.example.merchantintelligence.repository.MerchantUserRepository;
+import com.example.merchantintelligence.repository.RecommendationEvidenceRepository;
 import com.example.merchantintelligence.repository.TransactionRepository;
 import com.example.merchantintelligence.service.MerchantIntelligenceEngine.IntelligenceBundle;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import jakarta.persistence.EntityNotFoundException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -33,6 +43,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -46,6 +58,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class CopilotService {
 
+  private static final Logger log = LoggerFactory.getLogger(CopilotService.class);
+
   private static final BigDecimal MONTHLY_ELIGIBILITY_THRESHOLD = new BigDecimal("100000.00");
   private static final BigDecimal LARGE_UPI_TICKET_THRESHOLD = new BigDecimal("2000.00");
   private static final BigDecimal SCENARIO_MDR_RATE = new BigDecimal("0.003"); // 0.30% announced scenario
@@ -58,6 +72,10 @@ public class CopilotService {
   private final MlModelRegistry mlModelRegistry;
   private final ObjectMapper objectMapper;
   private final MerchantIntelligenceEngine intelligenceEngine;
+  private final RecommendationLifecycleService lifecycleService;
+  private final RecommendationEvidenceRepository evidenceRepo;
+  private final EvidenceTraceabilityService evidenceTraceabilityService;
+  private final AuthService authService;
 
   public CopilotService(
       TransactionRepository txRepo,
@@ -71,7 +89,6 @@ public class CopilotService {
         mlModelRegistry, objectMapper, new MerchantIntelligenceEngine());
   }
 
-  @Autowired
   public CopilotService(
       TransactionRepository txRepo,
       MerchantUserRepository userRepo,
@@ -81,6 +98,24 @@ public class CopilotService {
       MlModelRegistry mlModelRegistry,
       ObjectMapper objectMapper,
       MerchantIntelligenceEngine intelligenceEngine) {
+    this(txRepo, userRepo, recRepo, consentService, featureExtractor,
+        mlModelRegistry, objectMapper, intelligenceEngine, null, null, null, null);
+  }
+
+  @Autowired
+  public CopilotService(
+      TransactionRepository txRepo,
+      MerchantUserRepository userRepo,
+      CopilotRecommendationRepository recRepo,
+      ConsentService consentService,
+      MerchantFeatureExtractor featureExtractor,
+      MlModelRegistry mlModelRegistry,
+      ObjectMapper objectMapper,
+      MerchantIntelligenceEngine intelligenceEngine,
+      RecommendationLifecycleService lifecycleService,
+      RecommendationEvidenceRepository evidenceRepo,
+      EvidenceTraceabilityService evidenceTraceabilityService,
+      AuthService authService) {
     this.txRepo = txRepo;
     this.userRepo = userRepo;
     this.recRepo = recRepo;
@@ -92,6 +127,10 @@ public class CopilotService {
         .findAndRegisterModules()
         .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     this.intelligenceEngine = intelligenceEngine != null ? intelligenceEngine : new MerchantIntelligenceEngine();
+    this.lifecycleService = lifecycleService;
+    this.evidenceRepo = evidenceRepo;
+    this.evidenceTraceabilityService = evidenceTraceabilityService;
+    this.authService = authService;
   }
 
   public CopilotStatusResponse getStatus(String ownerSub) {
@@ -146,7 +185,8 @@ public class CopilotService {
 
   public List<CopilotRecommendationResponse> listRecommendations(String ownerSub) {
     MerchantUser user = loadUser(ownerSub);
-    return recRepo.findByMerchantIdOrderByCreatedAtDesc(user.getActiveMerchantId()).stream()
+    return recRepo.findByMerchantIdAndOwnerSubOrderByCreatedAtDesc(
+            user.getActiveMerchantId(), ownerSub).stream()
         .map(CopilotRecommendationResponse::from)
         .toList();
   }
@@ -171,9 +211,11 @@ public class CopilotService {
     String mid = user.getActiveMerchantId();
     List<Transaction> all = txRepo.findByMerchantIdOrderByTransactionTimeDesc(mid);
     List<Transaction> collections = all.stream().filter(t -> !isConsumerOutgoing(t)).toList();
+    LocalDateTime now = LocalDateTime.now();
+    String actorLabel = resolveActor(user, ownerSub);
+
     if (collections.isEmpty()) {
-      throw new IllegalArgumentException(
-          "No merchant payment collection transactions found in this workspace. Upload a merchant CSV/PDF statement first.");
+      return createInsufficientDataRecommendation(ownerSub, mid, user, actorLabel, now);
     }
 
     MerchantFeatures features = featureExtractor.extract(collections);
@@ -205,15 +247,14 @@ public class CopilotService {
         plan.benefitSummary()
     );
 
-    LocalDateTime now = LocalDateTime.now();
-    String actorLabel = resolveActor(user, ownerSub);
+    String modelVersion = prediction.modelVersion();
     List<LifecycleTransition> initialHistory = List.of(
         new LifecycleTransition(
             null,
             CopilotRecommendation.STATUS_PENDING,
             now,
             actorLabel,
-            "Generated by Tribuo v" + prediction.modelVersion() + " + Phase 2 Decision Engine (" + plan.recommendationCategory() + ")"
+            "Generated by Tribuo v" + modelVersion + " + Phase 2 Decision Engine (" + plan.recommendationCategory() + ")"
         )
     );
 
@@ -235,7 +276,7 @@ public class CopilotService {
         plan.benefitSummary(),
         plan.projectedRetainedMonthlyInr(),
         "RBI/NPCI compliant: zero customer surcharge, no bill splitting; DPDP 16-feature anonymized telemetry.",
-        prediction.modelName() + " v" + prediction.modelVersion(),
+        prediction.modelName() + " v" + modelVersion,
         now
     );
 
@@ -251,7 +292,7 @@ public class CopilotService {
         toJson(structured.observedFacts()),
         toJson(structured.possibleExplanations()),
         toJson(prediction.topZScoreDrivers()),
-        truncate(prediction.modelVersion(), 32),
+        truncate(modelVersion, 32),
         now
     );
 
@@ -267,8 +308,155 @@ public class CopilotService {
         toJson(initialHistory)
     );
 
-    return CopilotRecommendationResponse.from(recRepo.save(entity));
+    String supportingEvidence = plan.supportingEvidence() != null
+        ? plan.supportingEvidence()
+        : entity.getActionRationale();
+    entity.enrichEvidenceTrace(supportingEvidence, ledger.largeUpiExposureInr());
+
+    CopilotRecommendation saved = recRepo.save(entity);
+    persistEvidenceBestEffort(
+        saved, features, bundle, ledgerMetricValues(ledger), cashEvidence, now,
+        modelVersion, supportingEvidence);
+    lifecycleServiceSafe().recordInitial(
+        saved, ownerSub, actorLabel,
+        "Generated by Tribuo v" + modelVersion + " + Phase 2 Decision Engine ("
+            + plan.recommendationCategory() + ")",
+        now, modelVersion);
+    return CopilotRecommendationResponse.from(saved);
   }
+
+  /**
+   * Zero-collection workspaces no longer return HTTP 400: an explicit, all-zero insufficient-data
+   * recommendation is persisted so the merchant can see why analysis is unavailable.
+   */
+  private CopilotRecommendationResponse createInsufficientDataRecommendation(
+      String ownerSub, String mid, MerchantUser user, String actorLabel, LocalDateTime now) {
+    BigDecimal zero = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+    String supportingEvidence =
+        "Availability note: no merchant collection transactions are present in this workspace; "
+            + "analysis is withheld and no product action is recommended. Upload a merchant CSV/PDF "
+            + "statement to enable analysis.";
+    StructuredEvidence structured = new StructuredEvidence(
+        List.of("No merchant payment collection transactions are available in this workspace."),
+        List.of(),
+        List.of("Hypothesis: insufficient data prevents any reliable segment, risk or benefit inference."),
+        List.of(),
+        List.of(),
+        List.of("No recommendation is made until a merchant statement with sufficient history is uploaded; any projection is not guaranteed and no causal claim is made.")
+    );
+    DataQualityReport dataQuality = new DataQualityReport(
+        "INSUFFICIENT", "INSUFFICIENT_DATA", false, List.of(),
+        List.of("No merchant collection transactions found in this workspace."));
+    HistoricalSelfComparison comparisonBase = new HistoricalSelfComparison(
+        false, "N/A", 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "No baseline available.");
+    RecommendationComparison comparison = new RecommendationComparison(
+        "INSUFFICIENT_DATA",
+        "No compliant action can be derived without uploaded collection transactions.",
+        List.of()
+    );
+
+    CopilotRecommendation entity = new CopilotRecommendation(
+        mid,
+        ownerSub,
+        false,
+        zero,
+        0,
+        zero,
+        0,
+        zero,
+        zero,
+        "LOW",
+        "Insufficient data: no merchant payment collection transactions found in this workspace.",
+        "INSUFFICIENT_DATA",
+        "Insufficient Data - analysis unavailable",
+        "No compliant action can be derived without uploaded collection transactions.",
+        "No projected benefit; upload a merchant statement to enable analysis.",
+        zero,
+        "RBI/NPCI compliant: no action recommended on insufficient data.",
+        "PaytmMerchantGrowthCopilot-InsufficientData v1",
+        now
+    );
+    entity.enrichEvidenceTrace(supportingEvidence, zero);
+    entity.enrichPhase2Decision(
+        "INSUFFICIENT_DATA",
+        "INSUFFICIENT_DATA",
+        "INSUFFICIENT",
+        "Upload a merchant CSV/PDF statement with at least 5 collection transactions across 2 days.",
+        "No action projected until sufficient data is available.",
+        toJson(new EvidenceSnapshot(dataQuality, comparisonBase, structured)),
+        toJson(comparison),
+        actorLabel,
+        toJson(List.of(new LifecycleTransition(
+            null, CopilotRecommendation.STATUS_PENDING, now, actorLabel,
+            "Generated insufficient-data placeholder; awaiting transaction upload.")))
+    );
+
+    CopilotRecommendation saved = recRepo.save(entity);
+    IntelligenceBundle zeroBundle = new IntelligenceBundle(
+        dataQuality, comparisonBase, structured, comparison, null);
+    Map<String, String> metricValues = new LinkedHashMap<>();
+    metricValues.put("monthlyUpiVolume", zero.toPlainString());
+    metricValues.put("largeUpiExposureInr", zero.toPlainString());
+    metricValues.put("failedHighTicketUpiCount", "0");
+    persistEvidenceBestEffort(saved, featureExtractor.extract(List.of()), zeroBundle,
+        metricValues, false, now, "1.0.0", supportingEvidence);
+    lifecycleServiceSafe().recordInitial(
+        saved, ownerSub, actorLabel,
+        "Generated insufficient-data placeholder; awaiting transaction upload.", now, "1.0.0");
+    return CopilotRecommendationResponse.from(saved);
+  }
+
+  private void persistEvidenceBestEffort(
+      CopilotRecommendation saved,
+      MerchantFeatures features,
+      IntelligenceBundle bundle,
+      Map<String, String> metricValues,
+      boolean cashEvidence,
+      LocalDateTime now,
+      String modelVersion,
+      String supportingEvidence) {
+    if (evidenceRepo == null || evidenceTraceabilityService == null) {
+      return;
+    }
+    try {
+      List<EvidenceItem> items = evidenceTraceabilityService.trace(
+          features, bundle.structuredEvidence(), metricValues);
+      evidenceTraceabilityService.assertTraceable(bundle.structuredEvidence(), items);
+      evidenceTraceabilityService.assertNoUnsupportedCashClaim(
+          saved.getActionRationale() + " " + saved.getMerchantBenefitSummary(), cashEvidence);
+      String traceJson = evidenceTraceabilityService.toJson(items);
+      Map<String, Object> snapshot = new LinkedHashMap<>();
+      snapshot.put("structuredEvidence", bundle.structuredEvidence());
+      snapshot.put("dataQuality", bundle.dataQuality());
+      snapshot.put("historicalComparison", bundle.historicalComparison());
+      snapshot.put("comparison", bundle.comparison());
+      snapshot.put("supportingEvidence", supportingEvidence);
+      String snapshotJson = objectMapper.writeValueAsString(snapshot);
+      evidenceRepo.save(new RecommendationEvidence(
+          saved.getId(), saved.getOwnerSub(), saved.getMerchantId(), modelVersion,
+          saved.getReliabilityStatus(), saved.getDataQualityStatus(), traceJson, snapshotJson, now));
+    } catch (Exception ex) {
+      // Evidence is best-effort: an serialization/traceability failure must never break analysis.
+      log.warn("Best-effort evidence persistence failed for recommendation {}: {}",
+          saved.getId(), ex.getMessage());
+    }
+  }
+
+  private Map<String, String> ledgerMetricValues(LedgerMetrics ledger) {
+    Map<String, String> values = new LinkedHashMap<>();
+    values.put("monthlyUpiVolume", ledger.monthlyUpiVolume().toPlainString());
+    values.put("eligibleAbove1L", String.valueOf(ledger.eligibleAbove1L()));
+    values.put("largeUpiCount", String.valueOf(ledger.largeUpiCount()));
+    values.put("largeUpiExposureInr", ledger.largeUpiExposureInr().toPlainString());
+    values.put("failedHighTicketUpiCount", String.valueOf(ledger.atRiskCount()));
+    values.put("failedHighTicketUpiVolumeInr", ledger.atRiskVolume().toPlainString());
+    values.put("projectedMdrCostInr", ledger.projectedMdrCost().toPlainString());
+    return values;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Human-in-the-loop lifecycle: all transitions are delegated to the audited state machine.
+  // ---------------------------------------------------------------------------
 
   public CopilotRecommendationResponse approveRecommendation(String ownerSub, Long recommendationId) {
     consentService.requireActiveConsent(ownerSub);
@@ -277,17 +465,10 @@ public class CopilotService {
         .orElseThrow(() -> new AccessDeniedException(
             "Recommendation not found or not owned by signed-in merchant."));
 
-    if (!CopilotRecommendation.STATUS_PENDING.equals(rec.getStatus())) {
-      throw new IllegalStateException("Invalid lifecycle transition: expected PENDING_APPROVAL, current status is " + rec.getStatus() + ".");
-    }
-
-    LocalDateTime now = LocalDateTime.now();
     String actor = resolveActor(user, ownerSub);
-    String outcome = buildApprovedOutcome(rec);
-    String historyJson = appendTransition(
-        rec, CopilotRecommendation.STATUS_PENDING, CopilotRecommendation.STATUS_APPROVED, now, actor,
-        "Merchant approved recommended action.");
-    rec.approve(outcome, now, actor, historyJson);
+    String note = buildApprovedOutcome(rec);
+    lifecycleServiceSafe().transition(rec, DecisionThresholds.LifecycleTarget.APPROVE,
+        ownerSub, actor, note, LocalDateTime.now(), null, rec.getModelVersion());
     return CopilotRecommendationResponse.from(recRepo.save(rec));
   }
 
@@ -298,47 +479,26 @@ public class CopilotService {
         .orElseThrow(() -> new AccessDeniedException(
             "Recommendation not found or not owned by signed-in merchant."));
 
-    if (!CopilotRecommendation.STATUS_APPROVED.equals(rec.getStatus())) {
-      throw new IllegalStateException("Invalid lifecycle transition: recommendation must be APPROVED before activation (current: " + rec.getStatus() + ").");
-    }
-
-    LocalDateTime now = LocalDateTime.now();
     String actor = resolveActor(user, ownerSub);
     List<Transaction> postDecisionSuccess = findPostDecisionSuccessfulCollections(rec);
-
+    LocalDateTime now = LocalDateTime.now();
+    String note;
+    BigDecimal measured = null;
     if (postDecisionSuccess.isEmpty()) {
-      String historyJson = appendTransition(
-          rec, CopilotRecommendation.STATUS_APPROVED, CopilotRecommendation.STATUS_ACTIVATED, now, actor,
-          "Simulated activation recorded; awaiting post-approval transaction batch.");
-      rec.activateSimulated(
-          "Simulated Activation (Prototype): " + rec.getActionTitle()
-              + " recorded as ACTIVATED in workspace " + rec.getMerchantId()
-              + ". Projected impact: ₹" + rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP)
-              + "/mo (model estimate). Actual measured impact: awaiting new post-approval transaction upload.",
-          now,
-          actor,
-          historyJson
-      );
+      note = "Simulated Activation (Prototype): " + rec.getActionTitle()
+          + " recorded as ACTIVATED in workspace " + rec.getMerchantId()
+          + ". Projected impact: ₹" + rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP)
+          + "/mo (model estimate). Actual measured impact: awaiting new post-approval transaction upload.";
     } else {
-      BigDecimal measured = sumAmounts(postDecisionSuccess);
-      String historyStep1 = appendTransitionJson(
-          rec.getTransitionHistoryJson(), rec, CopilotRecommendation.STATUS_APPROVED, CopilotRecommendation.STATUS_ACTIVATED, now, actor,
-          "Simulated activation triggered with post-approval transactions available.");
-      String historyStep2 = appendTransitionJson(
-          historyStep1, rec, CopilotRecommendation.STATUS_ACTIVATED, CopilotRecommendation.STATUS_COMPLETED, now, actor,
-          "Measured ₹" + measured + " across " + postDecisionSuccess.size() + " post-approval transaction(s).");
-      rec.completeWithMeasuredImpact(
-          measured,
-          "Simulated Activation Completed: observed ₹" + measured
-              + " across " + postDecisionSuccess.size()
-              + " newly ingested successful transactions after approval (vs projected ₹"
-              + rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP) + "/mo).",
-          now,
-          actor,
-          historyStep2
-      );
+      measured = sumAmounts(postDecisionSuccess);
+      note = "Simulated Activation Completed: observed ₹" + measured
+          + " across " + postDecisionSuccess.size()
+          + " newly ingested successful transactions after approval (vs projected ₹"
+          + rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP) + "/mo).";
     }
 
+    lifecycleServiceSafe().transition(rec, DecisionThresholds.LifecycleTarget.ACTIVATE,
+        ownerSub, actor, note, now, measured, rec.getModelVersion());
     return CopilotRecommendationResponse.from(recRepo.save(rec));
   }
 
@@ -349,11 +509,6 @@ public class CopilotService {
         .orElseThrow(() -> new AccessDeniedException(
             "Recommendation not found or not owned by signed-in merchant."));
 
-    if (!CopilotRecommendation.STATUS_ACTIVATED.equals(rec.getStatus())) {
-      throw new IllegalStateException("Invalid lifecycle transition: recommendation must be ACTIVATED before completion (current: " + rec.getStatus() + ").");
-    }
-
-    LocalDateTime now = LocalDateTime.now();
     String actor = resolveActor(user, ownerSub);
     List<Transaction> postDecisionSuccess = findPostDecisionSuccessfulCollections(rec);
     BigDecimal measured = postDecisionSuccess.isEmpty()
@@ -364,9 +519,9 @@ public class CopilotService {
         : "Lifecycle Completed: measured ₹" + measured + " across " + postDecisionSuccess.size()
             + " post-approval successful transactions (vs projected ₹"
             + rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP) + "/mo).";
-    String historyJson = appendTransition(
-        rec, CopilotRecommendation.STATUS_ACTIVATED, CopilotRecommendation.STATUS_COMPLETED, now, actor, summary);
-    rec.completeWithMeasuredImpact(measured, summary, now, actor, historyJson);
+
+    lifecycleServiceSafe().transition(rec, DecisionThresholds.LifecycleTarget.COMPLETE,
+        ownerSub, actor, summary, LocalDateTime.now(), measured, rec.getModelVersion());
     return CopilotRecommendationResponse.from(recRepo.save(rec));
   }
 
@@ -377,17 +532,190 @@ public class CopilotService {
         .orElseThrow(() -> new AccessDeniedException(
             "Recommendation not found or not owned by signed-in merchant."));
 
-    if (!CopilotRecommendation.STATUS_PENDING.equals(rec.getStatus())) {
-      throw new IllegalStateException("Invalid lifecycle transition: cannot reject recommendation in status " + rec.getStatus() + ".");
+    String actor = resolveActor(user, ownerSub);
+    String note = "Declined by merchant. No Paytm product or simulated workflow was activated.";
+    lifecycleServiceSafe().transition(rec, DecisionThresholds.LifecycleTarget.REJECT,
+        ownerSub, actor, note, LocalDateTime.now(), null, rec.getModelVersion());
+    return CopilotRecommendationResponse.from(recRepo.save(rec));
+  }
+
+  private RecommendationLifecycleService lifecycleServiceSafe() {
+    return lifecycleService != null ? lifecycleService : new RecommendationLifecycleService();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Additional read-only explainability APIs used by CopilotInsightsController.
+  // ---------------------------------------------------------------------------
+
+  public DataQualityPanelResponse getDataQualityPanel(String ownerSub) {
+    consentService.requireActiveConsent(ownerSub);
+    MerchantUser user = loadUser(ownerSub);
+    CopilotStatusResponse status = getStatus(ownerSub);
+
+    List<String> limitations = List.of();
+    List<CopilotRecommendation> recs = recRepo.findByMerchantIdAndOwnerSubOrderByCreatedAtDesc(
+        user.getActiveMerchantId(), ownerSub);
+    if (!recs.isEmpty()) {
+      StructuredEvidence evidence = latestStructuredEvidence(recs.get(0));
+      if (evidence != null && evidence.limitationsAndUncertainty() != null) {
+        limitations = evidence.limitationsAndUncertainty();
+      }
     }
 
-    LocalDateTime now = LocalDateTime.now();
-    String actor = resolveActor(user, ownerSub);
-    String historyJson = appendTransition(
-        rec, CopilotRecommendation.STATUS_PENDING, CopilotRecommendation.STATUS_REJECTED, now, actor,
-        "Merchant declined recommendation; zero workflow activated.");
-    rec.reject("Declined by merchant. No Paytm product or simulated workflow was activated.", now, actor, historyJson);
-    return CopilotRecommendationResponse.from(recRepo.save(rec));
+    boolean analysisAllowed = status.dataQuality() != null && !blocksAnalysis(status.dataQuality());
+    return new DataQualityPanelResponse(
+        status.dataQuality(),
+        status.historicalComparison(),
+        limitations,
+        analysisAllowed,
+        decisionThresholds()
+    );
+  }
+
+  public RecommendationComparison getComparison(String ownerSub, Long id) {
+    consentService.requireActiveConsent(ownerSub);
+    CopilotRecommendation rec = ownedRecommendation(ownerSub, id);
+    RecommendationComparison parsed = parseObject(
+        rec.getComparisonAlternativesJson(), RecommendationComparison.class);
+    if (parsed != null) {
+      return parsed;
+    }
+    return new RecommendationComparison(
+        rec.getRecommendationCategory() != null
+            ? rec.getRecommendationCategory()
+            : rec.getRecommendedAction(),
+        "No alternative comparison is available for this recommendation.",
+        List.of()
+    );
+  }
+
+  public RecommendationEvidenceResponse getEvidence(String ownerSub, Long id) {
+    consentService.requireActiveConsent(ownerSub);
+    CopilotRecommendation rec = ownedRecommendation(ownerSub, id);
+    RecommendationEvidence evidence = evidenceRepo != null
+        ? evidenceRepo.findByRecommendationIdAndOwnerSub(id, ownerSub).orElse(null)
+        : null;
+
+    List<EvidenceItem> items = List.of();
+    String snapshotJson;
+    LocalDateTime capturedAt;
+    if (evidence != null) {
+      try {
+        if (evidence.getTraceJson() != null && !evidence.getTraceJson().isBlank()) {
+          List<EvidenceItem> parsed = objectMapper.readValue(
+              evidence.getTraceJson(), new TypeReference<>() {});
+          if (parsed != null) {
+            items = parsed;
+          }
+        }
+      } catch (Exception ignored) {
+        items = List.of();
+      }
+      snapshotJson = evidence.getSnapshotJson() != null ? evidence.getSnapshotJson() : "{}";
+      capturedAt = evidence.getCapturedAt() != null ? evidence.getCapturedAt() : rec.getCreatedAt();
+    } else {
+      // Legacy rows have no immutable snapshot: expose the stored evidence JSON instead.
+      snapshotJson = rec.getStructuredEvidenceJson() != null
+          ? rec.getStructuredEvidenceJson() : "{}";
+      capturedAt = rec.getCreatedAt();
+    }
+    return new RecommendationEvidenceResponse(
+        id,
+        rec.getMerchantId(),
+        rec.getOwnerSub(),
+        rec.getRecommendationCategory(),
+        evidence != null ? evidence.getModelVersion() : rec.getModelVersion(),
+        evidence != null ? evidence.getReliabilityStatus() : rec.getReliabilityStatus(),
+        evidence != null ? evidence.getDataQualityStatus() : rec.getDataQualityStatus(),
+        items,
+        snapshotJson,
+        capturedAt
+    );
+  }
+
+  public List<LifecycleAuditResponse> getAudit(String ownerSub, Long id) {
+    consentService.requireActiveConsent(ownerSub);
+    ownedRecommendation(ownerSub, id);
+    return lifecycleServiceSafe().auditsFor(id, ownerSub).stream()
+        .map(CopilotService::mapAudit)
+        .toList();
+  }
+
+  public static LifecycleAuditResponse mapAudit(LifecycleAudit audit) {
+    return new LifecycleAuditResponse(
+        audit.getId(),
+        audit.getRecommendationId(),
+        audit.getOwnerSub(),
+        audit.getFromStatus(),
+        audit.getToStatus(),
+        audit.getOccurredAt(),
+        audit.getActor(),
+        audit.getNote(),
+        audit.getModelVersion()
+    );
+  }
+
+  private CopilotRecommendation ownedRecommendation(String ownerSub, Long id) {
+    CopilotRecommendation rec = recRepo.findById(id)
+        .orElseThrow(() -> new EntityNotFoundException("Recommendation " + id + " not found."));
+    if (!ownerSub.equals(rec.getOwnerSub())) {
+      throw new AccessDeniedException("Recommendation not owned by signed-in merchant.");
+    }
+    return rec;
+  }
+
+  private boolean blocksAnalysis(DataQualityReport dataQuality) {
+    String quality = dataQuality.dataQualityStatus() == null
+        ? "" : dataQuality.dataQualityStatus().toUpperCase(Locale.ROOT);
+    String reliability = dataQuality.modelReliability() == null
+        ? "" : dataQuality.modelReliability().toUpperCase(Locale.ROOT);
+    return quality.contains("INSUFFICIENT")
+        || reliability.contains("INSUFFICIENT_DATA")
+        || reliability.contains("UNSUPPORTED_PROFILE");
+  }
+
+  private StructuredEvidence latestStructuredEvidence(CopilotRecommendation rec) {
+    String json = rec.getStructuredEvidenceJson();
+    if (json == null || json.isBlank()) {
+      return null;
+    }
+    EvidenceSnapshot snapshot = parseObject(json, EvidenceSnapshot.class);
+    if (snapshot != null && snapshot.structuredEvidence() != null) {
+      return snapshot.structuredEvidence();
+    }
+    return parseObject(json, StructuredEvidence.class);
+  }
+
+  private Map<String, Object> decisionThresholds() {
+    Map<String, Object> thresholds = new LinkedHashMap<>();
+    thresholds.put("minTxnsForInference", DecisionThresholds.MIN_TXNS_FOR_INFERENCE);
+    thresholds.put("minDaysForInference", DecisionThresholds.MIN_DAYS_FOR_INFERENCE);
+    thresholds.put("healthyMinTxns", DecisionThresholds.HEALTHY_MIN_TXNS);
+    thresholds.put("healthyMinDays", DecisionThresholds.HEALTHY_MIN_DAYS);
+    thresholds.put("creditMinDays", DecisionThresholds.CREDIT_MIN_DAYS);
+    thresholds.put("creditMinTxns", DecisionThresholds.CREDIT_MIN_TXNS);
+    thresholds.put("creditMaxFailShare", DecisionThresholds.CREDIT_MAX_FAIL_SHARE);
+    thresholds.put("creditMinMonthlyInr", DecisionThresholds.CREDIT_MIN_MONTHLY_INR);
+    thresholds.put("stableMaxFailShare", DecisionThresholds.STABLE_MAX_FAIL_SHARE);
+    thresholds.put("stableMaxHtFailShare", DecisionThresholds.STABLE_MAX_HT_FAIL_SHARE);
+    thresholds.put("settlementPendingMinInr", DecisionThresholds.SETTLEMENT_PENDING_MIN_INR);
+    thresholds.put("settlementDelayMinHours", DecisionThresholds.SETTLEMENT_DELAY_MIN_HOURS);
+    thresholds.put("highTicketInr", DecisionThresholds.HIGH_TICKET_INR);
+    thresholds.put("eligibilityMonthlyMinInr", DecisionThresholds.ELIGIBILITY_MONTHLY_MIN_INR);
+    thresholds.put("mdrScenarioRate", DecisionThresholds.MDR_SCENARIO_RATE);
+    thresholds.put("allowedTransitions", DecisionThresholds.ALLOWED_TRANSITIONS);
+    return thresholds;
+  }
+
+  private <T> T parseObject(String json, Class<T> cls) {
+    if (json == null || json.isBlank()) {
+      return null;
+    }
+    try {
+      return objectMapper.readValue(json, cls);
+    } catch (Exception ex) {
+      return null;
+    }
   }
 
   private List<Transaction> findPostDecisionSuccessfulCollections(CopilotRecommendation rec) {
@@ -417,43 +745,20 @@ public class CopilotService {
   }
 
   private String resolveActor(MerchantUser user, String ownerSub) {
+    if (authService != null) {
+      try {
+        String email = authService.getProfile(ownerSub).email();
+        if (email != null && !email.isBlank()) {
+          return email.trim();
+        }
+      } catch (Exception ignored) {
+        // Fall back to the locally loaded merchant profile.
+      }
+    }
     if (user != null && user.getEmail() != null && !user.getEmail().isBlank()) {
       return user.getEmail().trim();
     }
     return ownerSub;
-  }
-
-  private String appendTransition(
-      CopilotRecommendation rec,
-      String fromStatus,
-      String toStatus,
-      LocalDateTime timestamp,
-      String actor,
-      String note) {
-    return appendTransitionJson(
-        rec.getTransitionHistoryJson(), rec, fromStatus, toStatus, timestamp, actor, note);
-  }
-
-  private String appendTransitionJson(
-      String existingJson,
-      CopilotRecommendation rec,
-      String fromStatus,
-      String toStatus,
-      LocalDateTime timestamp,
-      String actor,
-      String note) {
-    List<LifecycleTransition> list = new ArrayList<>();
-    if (existingJson != null && !existingJson.isBlank()) {
-      try {
-        list.addAll(objectMapper.readValue(existingJson, new TypeReference<>() {}));
-      } catch (Exception ignored) {
-      }
-    } else if (rec.getCreatedAt() != null) {
-      list.add(new LifecycleTransition(
-          null, CopilotRecommendation.STATUS_PENDING, rec.getCreatedAt(), rec.getOwnerSub(), "Initial recommendation created."));
-    }
-    list.add(new LifecycleTransition(fromStatus, toStatus, timestamp, actor, note));
-    return toJson(list);
   }
 
   private LedgerMetrics computeLedgerMetrics(List<Transaction> collections) {
@@ -485,22 +790,21 @@ public class CopilotService {
     BigDecimal monthlyUpiVolume = trailing30Upi.max(peakMonthUpi).setScale(2, RoundingMode.HALF_UP);
     boolean eligibleAbove1L = monthlyUpiVolume.compareTo(MONTHLY_ELIGIBILITY_THRESHOLD) >= 0;
 
-    List<Transaction> largeUpiSuccess = upiSuccess.stream()
+    // Successful large UPI tickets are exposure only, never recoverable / at-risk volume.
+    BigDecimal largeUpiExposureInr = upiSuccess.stream()
         .filter(t -> t.getAmount().compareTo(LARGE_UPI_TICKET_THRESHOLD) > 0)
-        .toList();
-
-    long largeUpiCount = largeUpiSuccess.size();
-    BigDecimal largeUpiVolume = largeUpiSuccess.stream()
         .map(Transaction::getAmount)
         .reduce(BigDecimal.ZERO, BigDecimal::add)
         .setScale(2, RoundingMode.HALF_UP);
+    long largeUpiCount = upiSuccess.stream()
+        .filter(t -> t.getAmount().compareTo(LARGE_UPI_TICKET_THRESHOLD) > 0)
+        .count();
 
+    // At-risk is strictly FAILED high-ticket UPI, not successful exposure.
     List<Transaction> atRiskTx = collections.stream()
         .filter(t -> t.getAmount().compareTo(LARGE_UPI_TICKET_THRESHOLD) > 0)
-        .filter(t -> "FAILED".equalsIgnoreCase(t.getStatus())
-            || (eligibleAbove1L && isUpi(t)))
+        .filter(t -> "FAILED".equalsIgnoreCase(t.getStatus()) && isUpi(t))
         .toList();
-
     long atRiskCount = atRiskTx.size();
     BigDecimal atRiskVolume = atRiskTx.stream()
         .map(Transaction::getAmount)
@@ -508,12 +812,19 @@ public class CopilotService {
         .setScale(2, RoundingMode.HALF_UP);
 
     BigDecimal projectedMdr = eligibleAbove1L
-        ? largeUpiVolume.multiply(SCENARIO_MDR_RATE).setScale(2, RoundingMode.HALF_UP)
+        ? largeUpiExposureInr.multiply(SCENARIO_MDR_RATE).setScale(2, RoundingMode.HALF_UP)
         : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
 
     return new LedgerMetrics(
-        monthlyUpiVolume, eligibleAbove1L, largeUpiCount, largeUpiVolume,
-        atRiskCount, atRiskVolume, projectedMdr);
+        monthlyUpiVolume,
+        eligibleAbove1L,
+        largeUpiCount,
+        largeUpiExposureInr,
+        largeUpiExposureInr,
+        atRiskCount,
+        atRiskVolume,
+        projectedMdr
+    );
   }
 
   private String buildApprovedOutcome(CopilotRecommendation rec) {
@@ -577,6 +888,7 @@ public class CopilotService {
       boolean eligibleAbove1L,
       long largeUpiCount,
       BigDecimal largeUpiVolume,
+      BigDecimal largeUpiExposureInr,
       long atRiskCount,
       BigDecimal atRiskVolume,
       BigDecimal projectedMdrCost

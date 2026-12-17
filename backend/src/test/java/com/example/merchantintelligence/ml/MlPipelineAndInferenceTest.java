@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.example.merchantintelligence.exception.AiCoreUnavailableException;
 import com.example.merchantintelligence.model.Transaction;
 import com.example.merchantintelligence.service.CsvImportService;
+import com.example.merchantintelligence.service.DecisionThresholds;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -327,5 +328,27 @@ class MlPipelineAndInferenceTest {
     assertThat(elPred.merchantSegment()).isNotEqualTo(krPred.merchantSegment());
     assertThat(elPred.anomalous()).isTrue();
     assertThat(elPred.projected30dVolumeInr()).isGreaterThan(krPred.projected30dVolumeInr());
+  }
+
+  @Test
+  void decisionThresholdsMatchDocumentedDefaultsAndManifestTrainingConfig() {
+    // Constants are pinned exactly to the documented Phase-2 values.
+    assertThat(DecisionThresholds.MIN_TXNS_FOR_INFERENCE).isEqualTo(5);
+    assertThat(DecisionThresholds.MIN_DAYS_FOR_INFERENCE).isEqualTo(2);
+    assertThat(DecisionThresholds.MAX_VALID_Z_DEFAULT).isEqualTo(4.5);
+    assertThat(DecisionThresholds.MIN_CONF_DEFAULT).isEqualTo(0.55);
+    assertThat(DecisionThresholds.MIN_MARGIN_DEFAULT).isEqualTo(0.15);
+    assertThat(DecisionThresholds.CLUSTER_P95_DEFAULT).isEqualTo(3.5388);
+    assertThat(DecisionThresholds.CLUSTER_P99_DEFAULT).isEqualTo(4.4139);
+
+    // Where the loaded v2.1.0 manifest exposes these thresholds, they agree with the constants.
+    TribuoMlModelRegistry registry = loadV2Registry();
+    ModelManifest.TrainingConfig cfg = registry.getManifest().orElseThrow().trainingConfig();
+    assertThat(cfg).isNotNull();
+    assertThat(cfg.maxValidOutlierZ()).isEqualTo(DecisionThresholds.MAX_VALID_Z_DEFAULT);
+    assertThat(cfg.minValidConfidence()).isEqualTo(DecisionThresholds.MIN_CONF_DEFAULT);
+    assertThat(cfg.minProbabilityMargin()).isEqualTo(DecisionThresholds.MIN_MARGIN_DEFAULT);
+    assertThat(cfg.clusterDistanceP95()).isEqualTo(DecisionThresholds.CLUSTER_P95_DEFAULT);
+    assertThat(cfg.clusterDistanceP99()).isEqualTo(DecisionThresholds.CLUSTER_P99_DEFAULT);
   }
 }

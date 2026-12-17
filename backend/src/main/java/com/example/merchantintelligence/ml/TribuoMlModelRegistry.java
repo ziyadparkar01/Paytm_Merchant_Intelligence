@@ -1,6 +1,7 @@
 package com.example.merchantintelligence.ml;
 
 import com.example.merchantintelligence.exception.AiCoreUnavailableException;
+import com.example.merchantintelligence.service.DecisionThresholds;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import java.io.ByteArrayInputStream;
@@ -43,8 +44,8 @@ public class TribuoMlModelRegistry implements MlModelRegistry {
   private static final Logger log = LoggerFactory.getLogger(TribuoMlModelRegistry.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
-  private static final int MIN_TRANSACTIONS_REQUIRED = 5;
-  private static final int MIN_DAYS_REQUIRED = 2;
+  private static final int MIN_TRANSACTIONS_REQUIRED = DecisionThresholds.MIN_TXNS_FOR_INFERENCE;
+  private static final int MIN_DAYS_REQUIRED = DecisionThresholds.MIN_DAYS_FOR_INFERENCE;
 
   private final ResourceLoader resourceLoader;
   private final String modelPath;
@@ -147,9 +148,12 @@ public class TribuoMlModelRegistry implements MlModelRegistry {
     double temperature = cfg != null && cfg.calibrationTemperature() > 0.0 ? cfg.calibrationTemperature() : 1.0;
     double distP95 = cfg != null && cfg.clusterDistanceP95() > 0.0 ? cfg.clusterDistanceP95() : 4.5;
     double distP99 = cfg != null && cfg.clusterDistanceP99() > 0.0 ? cfg.clusterDistanceP99() : 6.0;
-    double maxValidZ = cfg != null && cfg.maxValidOutlierZ() > 0.0 ? cfg.maxValidOutlierZ() : 4.5;
-    double minValidConf = cfg != null && cfg.minValidConfidence() > 0.0 ? cfg.minValidConfidence() : 0.55;
-    double minMargin = cfg != null && cfg.minProbabilityMargin() > 0.0 ? cfg.minProbabilityMargin() : 0.15;
+    double maxValidZ = cfg != null && cfg.maxValidOutlierZ() > 0.0
+        ? cfg.maxValidOutlierZ() : DecisionThresholds.MAX_VALID_Z_DEFAULT;
+    double minValidConf = cfg != null && cfg.minValidConfidence() > 0.0
+        ? cfg.minValidConfidence() : DecisionThresholds.MIN_CONF_DEFAULT;
+    double minMargin = cfg != null && cfg.minProbabilityMargin() > 0.0
+        ? cfg.minProbabilityMargin() : DecisionThresholds.MIN_MARGIN_DEFAULT;
     double svmThreshold = cfg != null ? cfg.svmDecisionThreshold() : 0.0;
     double conformalBaseQ = cfg != null && cfg.conformalLogResidualQ80() > 0.0 ? cfg.conformalLogResidualQ80() : 0.30;
 
@@ -269,7 +273,8 @@ public class TribuoMlModelRegistry implements MlModelRegistry {
       }
     } else {
       validatedBehavioralAnomaly = rawSvmAnomalous;
-      if (features.transactionCount() < 12 || features.observedDays() < 7) {
+      if (features.transactionCount() < DecisionThresholds.HEALTHY_MIN_TXNS
+          || features.observedDays() < DecisionThresholds.HEALTHY_MIN_DAYS) {
         reliabilityReasons.add(String.format(Locale.ROOT,
             "Short or sparse ledger (%d txns across %d days); treat trend and recommendations as advisory.",
             features.transactionCount(), features.observedDays()));

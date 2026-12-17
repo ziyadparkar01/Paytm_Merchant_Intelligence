@@ -37,11 +37,15 @@ public class MerchantIntelligenceEngine {
   public static final String CAT_NO_ACTION = "NO_ACTION";
   public static final String CAT_INSUFFICIENT = "INSUFFICIENT_DATA";
 
+  private static final String PEAK_MONTH_DISCLOSURE =
+      "Eligibility uses a past peak month, not the latest 30 days.";
+
   public record SelectedRecommendation(
       String recommendationCategory,
       String recommendedAction,
       String actionTitle,
       String actionRationale,
+      String supportingEvidence,
       String benefitSummary,
       String eligibilityRequirements,
       String possibleTradeOffs,
@@ -49,6 +53,22 @@ public class MerchantIntelligenceEngine {
       String whySummary,
       BigDecimal projectedRetainedMonthlyInr
   ) {
+    /** Pre-Phase-2 compatibility constructor (supportingEvidence was previously folded into actionRationale). */
+    public SelectedRecommendation(
+        String recommendationCategory,
+        String recommendedAction,
+        String actionTitle,
+        String actionRationale,
+        String benefitSummary,
+        String eligibilityRequirements,
+        String possibleTradeOffs,
+        String riskLevel,
+        String whySummary,
+        BigDecimal projectedRetainedMonthlyInr) {
+      this(recommendationCategory, recommendedAction, actionTitle, actionRationale, actionRationale,
+          benefitSummary, eligibilityRequirements, possibleTradeOffs, riskLevel, whySummary,
+          projectedRetainedMonthlyInr);
+    }
   }
 
   public record IntelligenceBundle(
@@ -68,7 +88,10 @@ public class MerchantIntelligenceEngine {
     boolean insufficient = false;
     boolean needsAttention = false;
 
-    if (f == null || f.transactionCount() < 5 || f.observedDays() < 2 || f.totalVolumeInr() <= 0.0) {
+    if (f == null
+        || f.transactionCount() < DecisionThresholds.MIN_TXNS_FOR_INFERENCE
+        || f.observedDays() < DecisionThresholds.MIN_DAYS_FOR_INFERENCE
+        || f.totalVolumeInr() <= 0.0) {
       insufficient = true;
       long count = f == null ? 0 : f.transactionCount();
       issues.add(new DataQualityIssue(
@@ -76,9 +99,12 @@ public class MerchantIntelligenceEngine {
           "HIGH",
           "Insufficient transaction volume or span",
           count,
-          "Requires at least 5 valid transactions across 2+ days with >₹0 successful volume before product recommendations."
+          String.format(Locale.ROOT,
+              "Requires at least %d valid transactions across %d+ days with >₹0 successful volume before product recommendations.",
+              DecisionThresholds.MIN_TXNS_FOR_INFERENCE, DecisionThresholds.MIN_DAYS_FOR_INFERENCE)
       ));
-    } else if (f.transactionCount() < 12 || f.observedDays() < 7) {
+    } else if (f.transactionCount() < DecisionThresholds.HEALTHY_MIN_TXNS
+        || f.observedDays() < DecisionThresholds.HEALTHY_MIN_DAYS) {
       needsAttention = true;
       issues.add(new DataQualityIssue(
           "INCOMPLETE_HISTORY",
@@ -220,6 +246,23 @@ public class MerchantIntelligenceEngine {
     );
   }
 
+  /**
+   * The caller supplies {@code max(trailing-30d UPI, past-peak-month UPI)} without a provenance
+   * flag. When that figure materially exceeds the ledger-wide trailing UPI run-rate derivable
+   * from the features, it can only have been sourced from a past peak month; in that case the
+   * engine discloses the basis rather than implying it is the latest 30 days.
+   */
+  private static boolean usesPeakMonthFallback(MerchantFeatures f, BigDecimal monthlyUpiVolume) {
+    if (f == null || monthlyUpiVolume == null || f.observedDays() <= 0) {
+      return false;
+    }
+    double trailingUpiRunRate = f.observedDays() >= 7
+        ? f.upiVolumeInr() * (30.0 / f.observedDays())
+        : f.upiVolumeInr();
+    return trailingUpiRunRate > 0.0
+        && monthlyUpiVolume.doubleValue() > trailingUpiRunRate * 1.05;
+  }
+
   public IntelligenceBundle analyze(
       MerchantFeatures f,
       MlPrediction p,
@@ -234,9 +277,11 @@ public class MerchantIntelligenceEngine {
 
     DataQualityReport dataQuality = assessDataQuality(f, p, cashEvidencePresent);
     HistoricalSelfComparison history = computeHistoricalComparison(f);
+    boolean peakMonthFallback = usesPeakMonthFallback(f, monthlyUpiVolume);
 
     List<RecommendationAlternative> alternatives = evaluateCandidates(
-        f, p, dataQuality, eligibleAbove1L, monthlyUpiVolume, largeUpiCount, atRiskCount, atRiskVolume);
+        f, p, dataQuality, eligibleAbove1L, monthlyUpiVolume, largeUpiCount, atRiskCount,
+        atRiskVolume, peakMonthFallback);
 
     RecommendationAlternative winner = alternatives.stream()
         .filter(RecommendationAlternative::recommended)
@@ -269,6 +314,7 @@ public class MerchantIntelligenceEngine {
         winner.actionCode(),
         winner.title(),
         winner.supportingEvidence(),
+        winner.supportingEvidence(),
         winner.expectedBenefit(),
         winner.eligibilityRequirements(),
         winner.possibleTradeOffs(),
@@ -279,7 +325,7 @@ public class MerchantIntelligenceEngine {
 
     StructuredEvidence evidence = buildStructuredEvidence(
         f, p, dataQuality, history, winner, preferredRationale,
-        eligibleAbove1L, monthlyUpiVolume, projectedMdrCost, cashEvidencePresent);
+        eligibleAbove1L, monthlyUpiVolume, projectedMdrCost, cashEvidencePresent, peakMonthFallback);
 
     return new IntelligenceBundle(
         dataQuality,
@@ -298,8 +344,10 @@ public class MerchantIntelligenceEngine {
       BigDecimal monthlyUpiVolume,
       long largeUpiCount,
       long atRiskCount,
-      BigDecimal atRiskVolume) {
+      BigDecimal atRiskVolume,
+      boolean peakMonthFallback) {
 
+    String eligibilityDisclosure = peakMonthFallback ? " " + PEAK_MONTH_DISCLOSURE : "";
     boolean blockedByInsufficient = QUALITY_INSUFFICIENT.equals(dq.dataQualityStatus())
         || p.reliabilityStatus() == PredictionReliability.INSUFFICIENT_DATA;
     boolean blockedByOod = p.outOfDistribution()
@@ -319,13 +367,16 @@ public class MerchantIntelligenceEngine {
             "Eligible: %d >₹2,000 attempts observed (%.1f%% high-ticket fail rate; monthly UPI ₹%.0f).",
             Math.round(f.highTicketOver2kCount()), f.highTicketFailureRate() * 100.0, monthlyUpiVolume.doubleValue())
         : (blockedByInsufficient || blockedByOod
-            ? "Ineligible: requires in-distribution history (>=5 txns across >=2 days)."
+            ? String.format(Locale.ROOT,
+                "Ineligible: requires in-distribution history (>=%d txns across >=%d days).",
+                DecisionThresholds.MIN_TXNS_FOR_INFERENCE, DecisionThresholds.MIN_DAYS_FOR_INFERENCE)
             : "Not triggered: negligible >₹2,000 volume and low high-ticket failure drag.");
     int htScore = !htEligible ? 5
         : ("HIGH_TICKET_RETENTION".equals(p.opportunityType()) ? 95 : 55) + (f.highTicketFailedCount() > 0 ? 10 : 0);
 
     // 2. SETTLEMENT_RECONCILIATION_OPT (INSTANT_SETTLEMENT)
-    boolean setSignal = f.pendingSettlementInr() >= 2000.0 || f.avgSettlementDelayHours() >= 30.0;
+    boolean setSignal = f.pendingSettlementInr() >= DecisionThresholds.SETTLEMENT_PENDING_MIN_INR
+        || f.avgSettlementDelayHours() >= DecisionThresholds.SETTLEMENT_DELAY_MIN_HOURS;
     boolean setDataReady = f.settlementDataObserved() || f.pendingSettlementCount() > 0;
     boolean setEligible = !blockedByInsufficient && !blockedByOod && setSignal && setDataReady;
     String setEligibilityText = setEligible
@@ -336,31 +387,40 @@ public class MerchantIntelligenceEngine {
             ? "Ineligible: uploaded statement omitted settlement timestamps (settledAt) and has no pending settlement flags."
             : (blockedByInsufficient || blockedByOod
                 ? "Ineligible: insufficient or out-of-distribution transaction history."
-                : "Not triggered: settlement cycle is healthy (<30h delay and minimal pending payout)."));
+                : "Not triggered: settlement cycle is healthy (<"
+                    + (int) DecisionThresholds.SETTLEMENT_DELAY_MIN_HOURS
+                    + "h delay and minimal pending payout)."));
     int setScore = !setEligible ? 5
         : ("SETTLEMENT_RECONCILIATION_OPT".equals(p.opportunityType()) ? 95 : 50)
             + (f.pendingSettlementInr() > 15000 ? 10 : 0);
 
     // 3. UPI_GROWTH_ENGAGEMENT (WORKING_CAPITAL_CREDIT) — strict credit suitability check
-    boolean creditHistoryOk = f.observedDays() >= 14 && f.transactionCount() >= 20;
-    boolean creditRiskOk = f.failedShare() < 0.15 && f.monthlyDigitalVolumeInr() >= 40000.0;
+    boolean creditHistoryOk = f.observedDays() >= DecisionThresholds.CREDIT_MIN_DAYS
+        && f.transactionCount() >= DecisionThresholds.CREDIT_MIN_TXNS;
+    boolean creditRiskOk = f.failedShare() < DecisionThresholds.CREDIT_MAX_FAIL_SHARE
+        && f.monthlyDigitalVolumeInr() >= DecisionThresholds.CREDIT_MIN_MONTHLY_INR;
     boolean mixShiftNeed = f.cardOtherShare() >= 0.20;
     boolean creditEligible = !blockedByInsufficient && !blockedByOod && creditHistoryOk && creditRiskOk && mixShiftNeed;
     String creditEligibilityText;
     if (blockedByInsufficient || blockedByOod) {
-      creditEligibilityText = "Ineligible: credit suitability requires at least 14 days & 20 in-distribution transactions.";
+      creditEligibilityText = String.format(Locale.ROOT,
+          "Ineligible: credit suitability requires at least %d days & %d in-distribution transactions.",
+          DecisionThresholds.CREDIT_MIN_DAYS, DecisionThresholds.CREDIT_MIN_TXNS);
     } else if (!creditHistoryOk || !creditRiskOk) {
       creditEligibilityText = String.format(Locale.ROOT,
-          "Ineligible (Suitability Gate): requires >=14 observed days (got %d), >=20 txns (got %d), <15%% failure (got %.1f%%), and >=₹40k/mo volume.",
-          f.observedDays(), f.transactionCount(), f.failedShare() * 100.0);
+          "Ineligible (Suitability Gate): requires >=%d observed days (got %d), >=%d txns (got %d), <%.0f%% failure (got %.1f%%), and >=₹%.0fk/mo volume.",
+          DecisionThresholds.CREDIT_MIN_DAYS, f.observedDays(),
+          DecisionThresholds.CREDIT_MIN_TXNS, f.transactionCount(),
+          DecisionThresholds.CREDIT_MAX_FAIL_SHARE * 100.0, f.failedShare() * 100.0,
+          DecisionThresholds.CREDIT_MIN_MONTHLY_INR / 1000.0);
     } else if (!mixShiftNeed) {
       creditEligibilityText = String.format(Locale.ROOT,
           "Not triggered: UPI already handles %.1f%% of transactions cleanly; working-capital credit adds unnecessary fee risk.",
           f.upiCountShare() * 100.0);
     } else {
       creditEligibilityText = String.format(Locale.ROOT,
-          "Eligible: %.1f%% non-UPI checkout share with >=14d steady digital volume (₹%.0f/mo) passes suitability checks.",
-          f.cardOtherShare() * 100.0, f.monthlyDigitalVolumeInr());
+          "Eligible: %.1f%% non-UPI checkout share with >=%dd steady digital volume (₹%.0f/mo) passes suitability checks.",
+          f.cardOtherShare() * 100.0, DecisionThresholds.CREDIT_MIN_DAYS, f.monthlyDigitalVolumeInr());
     }
     int creditScore = !creditEligible ? 5
         : ("UPI_GROWTH_ENGAGEMENT".equals(p.opportunityType()) ? 90 : 45);
@@ -368,7 +428,9 @@ public class MerchantIntelligenceEngine {
     // 4. STABLE_HEALTHY_ACCEPTANCE
     boolean stablePreferred = !blockedByInsufficient && !blockedByOod
         && "STABLE_HEALTHY_ACCEPTANCE".equals(p.opportunityType())
-        && f.failedShare() < 0.08 && f.highTicketFailureRate() < 0.12 && f.pendingSettlementInr() < 15000.0;
+        && f.failedShare() < DecisionThresholds.STABLE_MAX_FAIL_SHARE
+        && f.highTicketFailureRate() < DecisionThresholds.STABLE_MAX_HT_FAIL_SHARE
+        && f.pendingSettlementInr() < 15000.0;
     int stableScore = stablePreferred ? 92 : (!blockedByInsufficient && !blockedByOod ? 40 : 10);
 
     // 5. NO_ACTION
@@ -410,7 +472,7 @@ public class MerchantIntelligenceEngine {
         (lowConf && CAT_HIGH_TICKET.equals(bestCat) ? "Advisory (Low Confidence): " : "")
             + "Enable Zero-Surcharge UPI & Credit EMI on >₹2,000 Orders",
         htEligible,
-        htEligibilityText,
+        htEligibilityText + eligibilityDisclosure,
         String.format(Locale.ROOT,
             "%d >₹2,000 attempts with %.1f%% fail rate vs %.1f%% on smaller orders (%d at-risk orders).",
             Math.round(f.highTicketOver2kCount()), f.highTicketFailureRate() * 100.0,
@@ -433,7 +495,7 @@ public class MerchantIntelligenceEngine {
         (lowConf && CAT_SETTLEMENT.equals(bestCat) ? "Advisory (Low Confidence): " : "")
             + "Activate Priority Same-Day Settlement & Auto-Reconciliation",
         setEligible,
-        setEligibilityText,
+        setEligibilityText + eligibilityDisclosure,
         String.format(Locale.ROOT,
             "Observed avg settlement delay %.1fh with ₹%.0f pending payout.",
             f.avgSettlementDelayHours(), f.pendingSettlementInr()),
@@ -455,14 +517,16 @@ public class MerchantIntelligenceEngine {
         (lowConf && CAT_UPI_GROWTH.equals(bestCat) ? "Advisory (Low Confidence): " : "")
             + "Zero-MDR UPI QR Acceptance Push + Eligible Working-Capital Credit",
         creditEligible,
-        creditEligibilityText,
+        creditEligibilityText + eligibilityDisclosure,
         String.format(Locale.ROOT,
             "Non-UPI rails comprise %.1f%% of orders (₹%.0f non-UPI volume) across %d observed days.",
             f.cardOtherShare() * 100.0, f.nonUpiVolumeInr(), f.observedDays()),
         creditEligible
             ? String.format(Locale.ROOT, "Estimated ~₹%.0f/mo MDR efficiency & digital expansion potential (not guaranteed).",
                 estimateRetainedAmount("WORKING_CAPITAL_CREDIT", CAT_UPI_GROWTH, f, atRiskVolume).doubleValue())
-            : "Withheld until merchant passes 14-day tenure, failure, and volume suitability gates.",
+            : String.format(Locale.ROOT,
+                "Withheld until merchant passes %d-day tenure, failure, and volume suitability gates.",
+                DecisionThresholds.CREDIT_MIN_DAYS),
         "Credit lines carry financing cost/repayment obligations and require separate underwriting approval.",
         "Moderate — QR placement + underwriting KYC",
         "Taking credit with elevated failure rates could strain repayment cashflows.",
@@ -473,12 +537,12 @@ public class MerchantIntelligenceEngine {
 
     list.add(new RecommendationAlternative(
         CAT_STABLE,
-        "NO_ACTION_EXEMPT",
+        "STABLE_HEALTHY_ACCEPTANCE",
         "Maintain Current Zero-MDR UPI Acceptance (Monitor Only)",
         !blockedByInsufficient && !blockedByOod,
-        blockedByInsufficient || blockedByOod
+        (blockedByInsufficient || blockedByOod
             ? "Requires valid in-distribution baseline."
-            : "Always available as low-risk monitoring baseline.",
+            : "Always available as low-risk monitoring baseline.") + eligibilityDisclosure,
         String.format(Locale.ROOT,
             "Repeat frequency %.1f%%, overall failure %.1f%%, UPI share %.1f%%.",
             f.repeatCustomerFrequency() * 100.0, f.failedShare() * 100.0, f.upiCountShare() * 100.0),
@@ -498,9 +562,9 @@ public class MerchantIntelligenceEngine {
             ? "No Action — Profile Outside Training Distribution (Safety Hold)"
             : "No Action — No Intervention Triggered",
         !blockedByInsufficient,
-        blockedByOod
+        (blockedByOod
             ? "Out-of-distribution profile triggered automatic safety hold."
-            : "Valid fallback whenever no paid product passes cost/benefit or suitability checks.",
+            : "Valid fallback whenever no paid product passes cost/benefit or suitability checks.") + eligibilityDisclosure,
         blockedByOod
             ? String.format(Locale.ROOT, "Max |z|=%.2f / cluster distance=%.2f exceeds support.", p.maxOutlierZScore(), p.clusterDistance())
             : "Current failure, mix, and settlement indicators do not justify product changes.",
@@ -518,10 +582,15 @@ public class MerchantIntelligenceEngine {
         "INSUFFICIENT_DATA",
         "Insufficient Data — Collect More Transactions Before Action",
         blockedByInsufficient,
-        "Active whenever ledger has <5 valid transactions, <2 days span, or ₹0 successful volume.",
+        String.format(Locale.ROOT,
+            "Active whenever ledger has <%d valid transactions, <%d days span, or ₹0 successful volume.",
+            DecisionThresholds.MIN_TXNS_FOR_INFERENCE, DecisionThresholds.MIN_DAYS_FOR_INFERENCE)
+            + eligibilityDisclosure,
         String.format(Locale.ROOT, "Observed %d valid txns across %d day(s).", f.transactionCount(), f.observedDays()),
         "Prevents misleading product decisions on sparse or incomplete uploads (₹0 claimed).",
-        "Delays automated product suggestions until complete 14+ day history is uploaded.",
+        String.format(Locale.ROOT,
+            "Delays automated product suggestions until complete %d+ day history is uploaded.",
+            DecisionThresholds.CREDIT_MIN_DAYS),
         "Upload full CSV/PDF export",
         "None",
         "INSUFFICIENT_DATA",
@@ -544,7 +613,8 @@ public class MerchantIntelligenceEngine {
       boolean eligibleAbove1L,
       BigDecimal monthlyUpiVolume,
       BigDecimal projectedMdrCost,
-      boolean cashEvidencePresent) {
+      boolean cashEvidencePresent,
+      boolean peakMonthFallback) {
 
     List<String> observed = new ArrayList<>();
     observed.add(String.format(Locale.ROOT,
@@ -571,6 +641,11 @@ public class MerchantIntelligenceEngine {
           "Estimated monthly UPI volume ₹%.0f is below ₹1,00,000 (modeled >₹2,000 MDR exposure is ₹0.00).",
           monthlyUpiVolume.doubleValue()));
     }
+    if (peakMonthFallback) {
+      observed.add(String.format(Locale.ROOT,
+          "%s Estimated monthly UPI volume ₹%.0f came from a past peak month in the uploaded ledger, not the trailing 30 days.",
+          PEAK_MONTH_DISCLOSURE, monthlyUpiVolume.doubleValue()));
+    }
 
     List<String> patterns = new ArrayList<>();
     if (f.highTicketOver2kCount() > 0 && f.highTicketFailureRate() > f.lowTicketFailureRate() + 0.03) {
@@ -580,7 +655,8 @@ public class MerchantIntelligenceEngine {
           (f.highTicketFailureRate() - f.lowTicketFailureRate()) * 100.0,
           f.lowTicketFailureRate() * 100.0));
     }
-    if (f.pendingSettlementInr() >= 2000.0 || f.avgSettlementDelayHours() >= 30.0) {
+    if (f.pendingSettlementInr() >= DecisionThresholds.SETTLEMENT_PENDING_MIN_INR
+        || f.avgSettlementDelayHours() >= DecisionThresholds.SETTLEMENT_DELAY_MIN_HOURS) {
       patterns.add(String.format(Locale.ROOT,
           "Settlement backlog pattern: ₹%.0f remains pending across %.0f order(s) with %.1fh average clearing time.",
           f.pendingSettlementInr(), f.pendingSettlementCount(), f.avgSettlementDelayHours()));
@@ -605,15 +681,17 @@ public class MerchantIntelligenceEngine {
     }
 
     List<String> possible = new ArrayList<>();
-    if (f.highTicketFailureRate() > 0.08 || CAT_HIGH_TICKET.equals(winner.recommendationCategory())) {
+    if (f.highTicketFailureRate() > DecisionThresholds.STABLE_MAX_FAIL_SHARE
+        || CAT_HIGH_TICKET.equals(winner.recommendationCategory())) {
       possible.add("Hypothesis (unconfirmed by checkout logs): Elevated failures on orders >₹2,000 may stem from bank UPI per-transaction limits, issuer authentication drops, or network timeouts.");
       if (cashEvidencePresent) {
-        possible.add("Uploaded records include cash/counter tenders alongside digital failures; buyer cash fallback may be occurring for higher tickets.");
+        possible.add("Note: Uploaded records include cash/counter tenders alongside digital failures; buyer cash fallback may be occurring for higher tickets.");
       } else {
         possible.add("Note: Offline cash payments were not present in the uploaded digital ledger, so customer switch to cash cannot be concluded.");
       }
     }
-    if (f.pendingSettlementInr() > 5000.0 || f.avgSettlementDelayHours() > 30.0) {
+    if (f.pendingSettlementInr() > 5000.0
+        || f.avgSettlementDelayHours() > DecisionThresholds.SETTLEMENT_DELAY_MIN_HOURS) {
       possible.add("Hypothesis: Longer clearing cycles (~" + Math.round(f.avgSettlementDelayHours())
           + "h) may delay working capital replenishment if supplier payouts are due daily.");
     }
@@ -622,7 +700,10 @@ public class MerchantIntelligenceEngine {
           + ") may reflect customer preference for cards/netbanking or lack of prominent UPI QR/EMI prompts at checkout.");
     }
     if (possible.isEmpty()) {
-      possible.add("Current digital acceptance metrics align with healthy steady operations; continue monitoring period trends.");
+      possible.add("Note: Current digital acceptance metrics align with healthy steady operations; continue monitoring period trends.");
+    }
+    for (String explanation : possible) {
+      ComplianceGuardrail.assertNoUnsupportedCashClaim(explanation, cashEvidencePresent);
     }
 
     List<String> recommendedActions = List.of(
@@ -644,6 +725,10 @@ public class MerchantIntelligenceEngine {
     limitations.add("ML predictions come from synthetic merchant cohorts (SYNTHETIC_CHRONO_LEDGER_V2, v" + p.modelVersion()
         + "); empirical held-out conformal coverage is ~73.4% (not guaranteed 80%) and behavioral anomaly recall is 52%.");
     limitations.add("No causal impact can be proven before post-approval ledger measurement; no external industry benchmarks were fabricated.");
+    if (!cashEvidencePresent) {
+      limitations.add("Offline cash payments were not present in the uploaded digital ledger; "
+          + "a customer switch to cash cannot be concluded from this data.");
+    }
 
     return new StructuredEvidence(observed, patterns, possible, recommendedActions, expectedOutcomes, limitations);
   }

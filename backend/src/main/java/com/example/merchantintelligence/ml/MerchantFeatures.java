@@ -170,4 +170,48 @@ public record MerchantFeatures(
     }
     return map;
   }
+
+  /**
+   * All numeric diagnostics available on this record, keyed by stable snake_case names.
+   * Non-numeric state (for example {@code settlementDataObserved}) is intentionally omitted;
+   * no value is synthesized for a counter that is not present.
+   */
+  public Map<String, Number> asDiagnosticMap() {
+    Map<String, Number> map = new LinkedHashMap<>();
+    map.put("total_volume_inr", totalVolumeInr);
+    map.put("monthly_digital_volume_inr", monthlyDigitalVolumeInr);
+    map.put("upi_volume_inr", upiVolumeInr);
+    map.put("upi_count_share", upiCountShare);
+    map.put("upi_value_share", upiValueShare);
+    map.put("card_other_share", cardOtherShare);
+    map.put("avg_ticket_inr", avgTicketInr);
+    map.put("median_ticket_inr", medianTicketInr);
+    map.put("high_ticket_over_2k_count", highTicketOver2kCount);
+    map.put("high_ticket_over_2k_share", highTicketOver2kShare);
+    map.put("failed_share", failedShare);
+    map.put("cancelled_abandoned_share", cancelledAbandonedShare);
+    map.put("recent_growth_rate", recentGrowthRate);
+    map.put("avg_settlement_delay_hours", avgSettlementDelayHours);
+    map.put("pending_settlement_inr", pendingSettlementInr);
+    map.put("repeat_customer_frequency", repeatCustomerFrequency);
+    map.put("transaction_count", transactionCount);
+    map.put("observed_days", observedDays);
+    map.put("high_ticket_failed_count", highTicketFailedCount);
+    map.put("high_ticket_failure_rate", highTicketFailureRate);
+    map.put("p90_ticket_inr", p90TicketInr);
+    map.put("pending_settlement_count", pendingSettlementCount);
+    map.put("non_upi_volume_inr", nonUpiVolumeInr);
+    map.put("missing_timestamp_count", missingTimestampCount);
+    map.put("missing_settled_at_count", missingSettledAtCount);
+    map.put("invalid_amount_count", invalidAmountCount);
+    map.put("duplicate_transaction_count", duplicateTransactionCount);
+    map.put("recent_tx_count", recentWindowTxCount);
+    map.put("prior_tx_count", priorWindowTxCount);
+    map.put("recent_success_rate", recentSuccessRate);
+    map.put("prior_success_rate", priorSuccessRate);
+    map.put("recent_avg_ticket_inr", recentAvgTicketInr);
+    map.put("prior_avg_ticket_inr", priorAvgTicketInr);
+    map.put("low_ticket_failure_rate", lowTicketFailureRate);
+    return map;
+  }
 }

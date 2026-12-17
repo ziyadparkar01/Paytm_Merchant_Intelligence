@@ -1952,8 +1952,173 @@ footer {
   font-size: 12px;
 }
 
+.business-answer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+.business-answer {
+  background: var(--bg-insight);
+  border: 1px solid var(--border-subtle);
+  border-left: 4px solid var(--brand-primary);
+  border-radius: 10px;
+  padding: 13px 15px;
+}
+
+.business-answer.tone-good {
+  border-left-color: var(--status-success);
+}
+
+.business-answer.tone-warn {
+  border-left-color: var(--status-pending);
+}
+
+.business-answer .answer-headline {
+  font-weight: 700;
+  color: var(--text-heading);
+  font-size: 13.5px;
+  margin-bottom: 4px;
+}
+
+.business-answer .answer-text {
+  font-size: 13px;
+  color: var(--text-body);
+  line-height: 1.55;
+}
+
+.business-answer .answer-detail {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 6px;
+}
+
+.evidence-part {
+  margin-bottom: 12px;
+}
+
+.evidence-part .evidence-part-label {
+  display: block;
+  text-transform: uppercase;
+  letter-spacing: .5px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--brand-primary);
+  margin-bottom: 5px;
+}
+
+.reliability-note {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #7c5410;
+}
+
+.decision-confirmation {
+  margin-bottom: 12px;
+  padding: 11px 14px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 9px;
+  color: #166534;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cmp-why-preferred {
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+
 @media (max-width: 900px) {
   .evidence-grid-6 {
+    grid-template-columns: 1fr;
+  }
+  .business-answer-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Phase 3 Impact Measurement */
+.impact-sections {
+  display: grid;
+  gap: 14px;
+}
+
+.impact-subsection {
+  background: #f8fafc;
+  border: 1px solid #dbe4ee;
+  border-radius: 10px;
+  padding: 13px 15px;
+}
+
+.impact-subsection h4 {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  color: var(--text-heading);
+}
+
+.impact-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.impact-kv {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 9px 11px;
+}
+
+.impact-kv small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+}
+
+.impact-kv strong {
+  font-size: 13.5px;
+  color: var(--text-heading);
+}
+
+.impact-upload-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+}
+
+.impact-interpretation-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.impact-interpretation-box {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+}
+
+.impact-interpretation-box ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+@media (max-width: 900px) {
+  .impact-kv-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .impact-interpretation-grid {
     grid-template-columns: 1fr;
   }
 }

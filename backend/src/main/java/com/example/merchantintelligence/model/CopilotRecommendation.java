@@ -181,6 +181,12 @@ public class CopilotRecommendation {
   @Column(name = "transition_history_json", columnDefinition = "TEXT")
   private String transitionHistoryJson;
 
+  @Column(name = "supporting_evidence", columnDefinition = "TEXT")
+  private String supportingEvidence;
+
+  @Column(name = "large_upi_exposure_inr", precision = 12, scale = 2)
+  private BigDecimal largeUpiExposureInr;
+
   public CopilotRecommendation() {
   }
 
@@ -224,6 +230,7 @@ public class CopilotRecommendation {
     this.modelUsed = modelUsed;
     this.status = STATUS_PENDING;
     this.createdAt = createdAt;
+    this.largeUpiExposureInr = BigDecimal.ZERO;
   }
 
   public void approve(String outcomeSummary, LocalDateTime timestamp) {
@@ -283,7 +290,7 @@ public class CopilotRecommendation {
       LocalDateTime timestamp,
       String actor,
       String updatedHistoryJson) {
-    if (!STATUS_APPROVED.equals(this.status) && !STATUS_ACTIVATED.equals(this.status)) {
+    if (!STATUS_ACTIVATED.equals(this.status)) {
       throw new IllegalStateException("Cannot complete recommendation from status " + this.status + ".");
     }
     if (this.activatedAt == null) {
@@ -316,6 +323,15 @@ public class CopilotRecommendation {
     this.comparisonAlternativesJson = comparisonAlternativesJson;
     this.lastActionBy = lastActionBy;
     this.transitionHistoryJson = transitionHistoryJson;
+  }
+
+  public void enrichEvidenceTrace(String supportingEvidence, BigDecimal largeUpiExposureInr) {
+    if (supportingEvidence != null) {
+      this.supportingEvidence = supportingEvidence;
+    }
+    if (largeUpiExposureInr != null) {
+      this.largeUpiExposureInr = largeUpiExposureInr;
+    }
   }
 
   public void failActivation(String failureNote) {
@@ -402,4 +418,8 @@ public class CopilotRecommendation {
   public LocalDateTime getCompletedAt() { return completedAt; }
   public String getLastActionBy() { return lastActionBy; }
   public String getTransitionHistoryJson() { return transitionHistoryJson; }
+  public String getSupportingEvidence() { return supportingEvidence; }
+  public BigDecimal getLargeUpiExposureInr() {
+    return largeUpiExposureInr != null ? largeUpiExposureInr : BigDecimal.ZERO;
+  }
 }

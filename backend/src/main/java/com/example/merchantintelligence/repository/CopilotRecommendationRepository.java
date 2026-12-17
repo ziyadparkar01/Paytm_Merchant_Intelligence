@@ -13,6 +13,9 @@ public interface CopilotRecommendationRepository extends JpaRepository<CopilotRe
 
   List<CopilotRecommendation> findByMerchantIdOrderByCreatedAtDesc(String merchantId);
 
+  List<CopilotRecommendation> findByMerchantIdAndOwnerSubOrderByCreatedAtDesc(
+      String merchantId, String ownerSub);
+
   Optional<CopilotRecommendation> findByIdAndOwnerSub(Long id, String ownerSub);
 
   @Transactional

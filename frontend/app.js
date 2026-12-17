@@ -15,7 +15,21 @@ const state = {
   totalPages: 0,
   authConfig: null,
   session: null,
+  copilot: {
+    recommendations: [],
+    latest: null,
+    lastImportResult: null,
+    validation: null,
+    status: null,
+    consent: null,
+    baseline: null,
+    impact: null,
+    impactHistory: [],
+    postUploadResult: null,
+  },
 };
+
+const PANEL_IDS = ["copilotValidationCard", "copilotBusinessAnswersCard", "copilotEvidenceCard", "copilotActionReviewCard", "copilotComparisonCard"];
 
 let salesChart;
 let mixChart;
@@ -297,7 +311,9 @@ async function apiRequest(path, options = {}) {
         } catch {
           // Keep rawBody fallback when response is not JSON
         }
-        throw new Error(errorMessage);
+        const err = new Error(errorMessage);
+        err.status = response.status;
+        throw err;
       }
 
       return response.json();
@@ -693,29 +709,60 @@ function renderReconciliation(recon) {
     .join("") || '<tr><td colspan="5">No settlement batches available.</td></tr>';
 }
 
+async function apiRequestOptional(path, options = {}) {
+  try {
+    return await apiRequest(path, options);
+  } catch (err) {
+    if (err && err.status === 404) {
+      return null;
+    }
+    throw err;
+  }
+}
+
 async function loadCopilotJourney() {
   const msgEl = document.getElementById("copilotStatusMsg");
-  const [consentRes, statusRes, recsRes, modelRes] = await Promise.allSettled([
+  const [consentRes, statusRes, recsRes, modelRes, historyRes] = await Promise.allSettled([
     apiRequest("/consent"),
     apiRequest("/copilot/status"),
     apiRequest("/copilot/recommendations"),
     apiRequest("/copilot/model-info"),
+    apiRequestOptional("/copilot/impact/history"),
   ]);
 
   const consent = consentRes.status === "fulfilled" ? consentRes.value : null;
   const copilotStatus = statusRes.status === "fulfilled" ? statusRes.value : null;
   const recommendations = recsRes.status === "fulfilled" ? recsRes.value : [];
   const modelInfo = modelRes.status === "fulfilled" ? modelRes.value : null;
+  const impactHistory = historyRes.status === "fulfilled" && Array.isArray(historyRes.value)
+    ? historyRes.value
+    : [];
+
+  state.copilot.consent = consent || null;
+  state.copilot.status = copilotStatus;
+  state.copilot.recommendations = Array.isArray(recommendations) ? recommendations : [];
+  state.copilot.latest = state.copilot.recommendations[0] || null;
+  state.copilot.impactHistory = impactHistory;
+
+  const latestRecId = state.copilot.latest?.id;
+  if (latestRecId) {
+    const [baselineRes, impactRes] = await Promise.allSettled([
+      apiRequestOptional(`/copilot/recommendations/${latestRecId}/baseline`),
+      apiRequestOptional(`/copilot/recommendations/${latestRecId}/impact`),
+    ]);
+    state.copilot.baseline = baselineRes.status === "fulfilled" ? baselineRes.value : null;
+    state.copilot.impact = impactRes.status === "fulfilled" ? impactRes.value : null;
+  } else {
+    state.copilot.baseline = null;
+    state.copilot.impact = null;
+  }
 
   if (consent) {
     renderConsentCard(consent);
   }
   renderCopilotStatus(consent, copilotStatus, recommendations);
-  renderMerchantOverviewStrip(copilotStatus, latestWorkspaceSnapshot, recommendations?.[0] || null);
-  renderDataQualityPanel(copilotStatus, recommendations?.[0] || null);
-  renderCopilotRecommendations(recommendations, copilotStatus);
   renderTransparencyPanel(modelInfo, recommendations?.[0] || null);
-  updateJourneyStepper(consent, copilotStatus, recommendations);
+  renderCopilotRecommendations(recommendations, copilotStatus, consent);
 
   const errors = [];
   if (consentRes.status === "rejected") errors.push(`Consent: ${consentRes.reason?.message}`);
@@ -947,15 +994,22 @@ function updateJourneyStepper(consent, copilotStatus, recommendations) {
 
   const hasConsent = Boolean(consent?.active);
   const hasTxns = Number(copilotStatus?.merchantCollectionCount || 0) > 0;
+  const hasImport = Boolean(state.copilot.lastImportResult);
   const latest = recommendations?.[0] || null;
-  const hasDecision = latest && latest.status !== "PENDING_APPROVAL";
+  const hasRec = Boolean(latest);
+  const hasDecision = hasRec && latest.status !== "PENDING_APPROVAL";
+  const hasAlt = hasRec && hasAlternatives(latest);
 
   const stepStates = {
-    1: hasConsent ? "done" : "active",
-    2: !hasConsent ? "" : (hasTxns ? "done" : "active"),
-    3: !hasTxns ? "" : (latest ? "done" : "active"),
-    4: !latest ? "" : (hasDecision ? "done" : "active"),
-    5: hasDecision ? "done" : "",
+    1: !hasConsent ? "" : (hasTxns ? "done" : "active"),
+    2: !hasImport ? (hasTxns ? "active" : "") : "done",
+    3: !hasTxns ? "" : (hasRec ? "done" : "active"),
+    4: hasRec ? "active" : "",
+    5: hasRec ? "active" : "",
+    6: hasRec ? "active" : "",
+    7: hasAlt ? "active" : "",
+    8: hasRec ? (hasDecision ? "done" : "active") : "",
+    9: hasDecision ? "done" : "",
   };
 
   stepper.querySelectorAll(".step-pill").forEach((pill) => {
@@ -1058,6 +1112,41 @@ function categoryFriendlyLabel(cat) {
   }
 }
 
+function evidenceStrengthLabel(confidenceScore) {
+  const score = Number(confidenceScore || 0);
+  if (score >= 0.75) return "Strong evidence";
+  if (score >= 0.5) return "Moderate evidence";
+  return "Limited evidence";
+}
+
+function decisionBadge(status) {
+  switch (status) {
+    case "PENDING_APPROVAL": return { label: "Awaiting your decision", cls: "badge-pending" };
+    case "APPROVED": return { label: "Approved", cls: "badge-success" };
+    case "ACTIVATED": return { label: "Activated (simulation)", cls: "badge-pending" };
+    case "COMPLETED": return { label: "Completed", cls: "badge-success" };
+    case "REJECTED": return { label: "Declined", cls: "badge-failed" };
+    case "FAILED": return { label: "Failed", cls: "badge-failed" };
+    default: return { label: status || "Pending", cls: "badge-neutral" };
+  }
+}
+
+function hasAlternatives(rec) {
+  return Boolean(rec?.comparison?.alternatives?.length);
+}
+
+function plainLimitations(rec) {
+  const list = rec?.structuredEvidence?.limitationsAndUncertainty;
+  if (Array.isArray(list) && list.length) return list;
+  return rec?.simulationNotice ? [rec.simulationNotice] : [];
+}
+
+function hidePanels() {
+  PANEL_IDS.forEach((id) => document.getElementById(id)?.classList.add("hidden"));
+  document.getElementById("decisionRecordedBanner")?.classList.add("hidden");
+  document.getElementById("copilotImpactCard")?.classList.add("hidden");
+}
+
 function renderEvidenceList(items, fallback) {
   if (!items || items.length === 0) {
     return `<p class="muted">${escapeHtml(fallback)}</p>`;
@@ -1065,15 +1154,360 @@ function renderEvidenceList(items, fallback) {
   return `<ul>${items.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>`;
 }
 
-function renderCopilotRecommendations(recommendations, status) {
-  const resultEl = document.getElementById("copilotResultBody");
+function renderValidationCard(importResult, status) {
+  const card = document.getElementById("copilotValidationCard");
+  const badge = document.getElementById("validationStatusBadge");
+  const body = document.getElementById("copilotValidationBody");
+  if (!card || !body) return;
+
+  const txnCount = Number(status?.merchantCollectionCount || 0);
+  state.copilot.validation = importResult || null;
+  if (!importResult && txnCount === 0) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+
+  if (!importResult) {
+    if (badge) {
+      badge.textContent = "AWAITING UPLOAD";
+      badge.className = "badge badge-neutral";
+    }
+    body.innerHTML = `<p class="muted">${txnCount} transaction(s) are available in this workspace. Upload validation details were not captured for this ledger.</p>`;
+    return;
+  }
+
+  const fetched = Number(importResult.fetchedCount || 0);
+  const inserted = Number(importResult.insertedCount || 0);
+  const skipped = Number(importResult.skippedDuplicates || 0);
+  const rejected = Number(importResult.rejectedCount || 0);
+
+  if (badge) {
+    badge.textContent = rejected === 0 ? "All rows read" : "Needs attention";
+    badge.className = `badge ${rejected === 0 ? "badge-success" : "badge-pending"}`;
+  }
+
+  const rowErrors = Array.isArray(importResult.rowErrors) ? importResult.rowErrors : [];
+  const shown = rowErrors.slice(0, 6);
+  const more = rowErrors.length > shown.length
+    ? `<p class="muted">...and ${rowErrors.length - shown.length} more.</p>`
+    : "";
+  const errorHtml = shown.length
+    ? `<ul>${shown.map((e) => `<li>${escapeHtml(e)}</li>`).join("")}</ul>${more}`
+    : "";
+
+  body.innerHTML = `
+    <p>We read ${fetched} rows, added ${inserted}, skipped ${skipped} duplicates, and could not read ${rejected} rows.</p>
+    ${errorHtml}
+    <p class="muted">Rows we could not read are excluded from all insights below.</p>
+  `;
+}
+
+function renderBusinessAnswers(rec, status, snapshot) {
+  const card = document.getElementById("copilotBusinessAnswersCard");
+  const badge = document.getElementById("businessAnswersBadge");
+  const body = document.getElementById("copilotBusinessAnswersBody");
+  if (!card || !body) return;
+  if (!rec) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+
+  if (badge) {
+    badge.textContent = "PLAIN-LANGUAGE ANSWERS";
+    badge.className = "badge badge-success";
+  }
+
+  const dash = snapshot?.dashboard || {};
+  const recon = snapshot?.reconciliation || {};
+  const insights = snapshot?.insights || {};
+  const hist = rec.historicalComparison || status?.historicalComparison || {};
+
+  const successRate = Number(dash.successRate || 0);
+  const failed = Number(dash.failedTransactions || 0);
+  const topMethod = insights.topPaymentMethod || "UPI";
+  const acceptanceTone = successRate >= 90 ? "good" : (successRate >= 75 ? "info" : "warn");
+  const acceptance = {
+    tone: acceptanceTone,
+    headline: successRate >= 90 ? "Most payments are going through" : "Some payments need attention",
+    text: `About ${successRate}% of your payments succeed, and ${failed} did not go through in this workspace.`,
+    detail: `${topMethod} is your most-used payment method.`,
+  };
+
+  let highTicket;
+  if (hist.highTicketFailRatePct !== undefined && hist.lowTicketFailRatePct !== undefined) {
+    const htRate = Number(hist.highTicketFailRatePct || 0);
+    const ltRate = Number(hist.lowTicketFailRatePct || 0);
+    const worse = htRate > ltRate;
+    highTicket = {
+      tone: worse ? "warn" : "info",
+      headline: worse ? "Large orders fail more often than small ones" : "Large and small orders behave similarly",
+      text: `Orders above ₹2,000 failed ${htRate}% of the time, compared with ${ltRate}% for smaller orders.`,
+      detail: worse
+        ? "Protecting high-value sales is where these insights can help most."
+        : "No clear size-based pattern was found in your data.",
+    };
+  } else {
+    highTicket = {
+      tone: "info",
+      headline: "A closer look at larger orders",
+      text: `${Number(rec.atRiskCount || 0)} transaction(s) and ${formatCurrency(rec.largeUpiExposureInr || rec.largeUpiVolume || 0)} of high-value UPI activity may be at risk.`,
+      detail: "More transaction history would sharpen this view.",
+    };
+  }
+
+  const pendingAmt = Number(recon.pendingSettlementAmount || rec.pendingSettlementAmount || 0);
+  const discrepancies = Number(recon.discrepancyCount || rec.discrepancyCount || 0);
+  const settlement = {
+    tone: discrepancies > 0 ? "warn" : (pendingAmt > 0 ? "info" : "good"),
+    headline: discrepancies > 0
+      ? "Some settlements need a second look"
+      : (pendingAmt > 0 ? "Money is still on its way" : "Settlements look clean"),
+    text: `${formatCurrency(pendingAmt)} is pending settlement, and ${discrepancies} record(s) did not match.`,
+    detail: discrepancies > 0
+      ? "Checking these can shorten the time money takes to reach you."
+      : "No settlement mismatches were flagged.",
+  };
+
+  const opportunity = {
+    tone: "info",
+    headline: `Opportunity: ${categoryFriendlyLabel(rec.recommendationCategory)}`,
+    text: rec.merchantBenefitSummary || "No specific benefit estimate was produced for this assessment.",
+    detail: rec.actionTitle ? `Suggested step: ${rec.actionTitle}` : "",
+  };
+
+  const blocks = [acceptance, highTicket, settlement, opportunity];
+  body.innerHTML = `<div class="business-answer-grid">${blocks.map((b) => `
+    <div class="business-answer tone-${b.tone}">
+      <div class="answer-headline">${escapeHtml(b.headline)}</div>
+      <div class="answer-text">${escapeHtml(b.text)}</div>
+      ${b.detail ? `<div class="answer-detail">${escapeHtml(b.detail)}</div>` : ""}
+    </div>`).join("")}</div>`;
+}
+
+function renderEvidenceCard(rec) {
+  const card = document.getElementById("copilotEvidenceCard");
+  const badge = document.getElementById("evidenceConfidenceBadge");
+  const body = document.getElementById("copilotEvidenceBody");
+  if (!card || !body) return;
+  if (!rec) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+
+  if (badge) {
+    badge.textContent = evidenceStrengthLabel(rec.confidenceScore);
+    badge.className = "badge badge-neutral";
+  }
+
+  const ev = rec.structuredEvidence || {};
+  const emptyText = "Nothing was found in your data for this item.";
+  const parts = [
+    { label: "1. What we actually saw", items: ev.observedFacts || [] },
+    { label: "2. The pattern we detected", items: ev.detectedPatterns || [] },
+    { label: "3. A possible reason", items: ev.possibleExplanations || [] },
+    { label: "4. What we suggest", items: (Array.isArray(ev.recommendedActions) && ev.recommendedActions.length)
+        ? ev.recommendedActions : (rec.actionTitle ? [rec.actionTitle] : []) },
+    { label: "5. What we expect", items: (Array.isArray(ev.expectedOutcomes) && ev.expectedOutcomes.length)
+        ? ev.expectedOutcomes : (rec.merchantBenefitSummary ? [rec.merchantBenefitSummary] : []) },
+    { label: "6. What we are unsure about", items: plainLimitations(rec) },
+  ];
+
+  body.innerHTML = parts.map((p) => `
+    <div class="evidence-part">
+      <div class="evidence-part-label">${escapeHtml(p.label)}</div>
+      <div class="copilot-explain-box">${renderEvidenceList(p.items, emptyText)}</div>
+    </div>`).join("");
+}
+
+function renderActionReviewCard(rec) {
+  const card = document.getElementById("copilotActionReviewCard");
+  const badge = document.getElementById("actionReviewBadge");
+  const body = document.getElementById("copilotActionReviewBody");
+  const decisionBar = document.getElementById("copilotDecisionBar");
+  const lifecycleBar = document.getElementById("copilotLifecycleBar");
+  if (!card || !body) return;
+  if (!rec) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+
+  const statusBadge = decisionBadge(rec.status);
+  if (badge) {
+    badge.textContent = statusBadge.label;
+    badge.className = `badge ${statusBadge.cls}`;
+  }
+
+  const limitations = plainLimitations(rec);
+  body.innerHTML = `
+    <h4>${escapeHtml(rec.actionTitle || actionDisplayName(rec.recommendedAction))}</h4>
+    <p>${escapeHtml(rec.actionRationale || "")}</p>
+    <p><strong>What to expect:</strong> ${escapeHtml(rec.merchantBenefitSummary || "No estimate was produced for this action.")}</p>
+    ${limitations.length ? `<p class="muted"><strong>What we are unsure about:</strong> ${escapeHtml(limitations.join(" "))}</p>` : ""}
+    ${rec.complianceNotes ? `<p class="muted"><strong>Compliance note:</strong> ${escapeHtml(rec.complianceNotes)}</p>` : ""}
+  `;
+
+  decisionBar?.classList.add("hidden");
+  if (lifecycleBar) {
+    lifecycleBar.innerHTML = "";
+    lifecycleBar.classList.add("hidden");
+  }
+
+  if (rec.status === "PENDING_APPROVAL") {
+    decisionBar?.classList.remove("hidden");
+    const hint = document.getElementById("decisionHint");
+    if (hint) hint.textContent = "Nothing is sent to Paytm. This only records your choice in this prototype.";
+    const approveBtn = document.getElementById("approveCopilotBtn");
+    const rejectBtn = document.getElementById("rejectCopilotBtn");
+    if (approveBtn) approveBtn.onclick = () => handleCopilotDecision(rec.id, "approve");
+    if (rejectBtn) rejectBtn.onclick = () => handleCopilotDecision(rec.id, "reject");
+  } else if (rec.status === "APPROVED") {
+    if (lifecycleBar) {
+      lifecycleBar.innerHTML = '<button id="activateCopilotBtn" class="btn-primary-sm" type="button">Simulate activation / measure impact</button>';
+      lifecycleBar.classList.remove("hidden");
+      const activateBtn = document.getElementById("activateCopilotBtn");
+      if (activateBtn) activateBtn.onclick = () => handleCopilotDecision(rec.id, "activate");
+    }
+  } else if (rec.status === "ACTIVATED") {
+    if (lifecycleBar) {
+      lifecycleBar.innerHTML = '<button id="completeCopilotBtn" class="btn-primary-sm" type="button">Record the outcome</button>';
+      lifecycleBar.classList.remove("hidden");
+      const completeBtn = document.getElementById("completeCopilotBtn");
+      if (completeBtn) completeBtn.onclick = () => handleCopilotDecision(rec.id, "complete");
+    }
+  } else {
+    body.insertAdjacentHTML("beforeend", `<p class="muted">This action is ${escapeHtml(statusBadge.label.toLowerCase())}. No further step is needed.</p>`);
+  }
+}
+
+function renderComparisonCard(rec) {
+  const card = document.getElementById("copilotComparisonCard");
+  const badge = document.getElementById("comparisonPreferredBadge");
+  const body = document.getElementById("copilotComparisonBody");
+  if (!card || !body) return;
+  if (!hasAlternatives(rec)) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+
+  const comparison = rec.comparison || {};
+  if (badge) {
+    badge.textContent = categoryFriendlyLabel(comparison.preferredCategory);
+    badge.className = "badge badge-success";
+  }
+
+  const rationale = comparison.preferredRationale || "";
+  const rows = (comparison.alternatives || []).map((alt) => {
+    const why = alt.recommended
+      ? `This is our pick — ${rationale}`
+      : `Considered, but ${alt.risks || alt.possibleTradeOffs || "it did not fit your situation"}`;
+    return `
+      <tr class="${alt.recommended ? "comparison-row-preferred" : ""}">
+        <td>
+          <strong>${escapeHtml(categoryFriendlyLabel(alt.recommendationCategory))}</strong>
+          ${alt.recommended ? ' <span class="badge badge-success">PREFERRED</span>' : ""}
+          <span class="channel-sub">${escapeHtml(alt.title || "")}</span>
+        </td>
+        <td><span class="badge ${alt.eligible ? "badge-success" : "badge-neutral"}">${alt.eligible ? "Eligible" : "Not triggered"}</span></td>
+        <td>${escapeHtml(alt.supportingEvidence || "—")}</td>
+        <td>${escapeHtml(alt.expectedBenefit || "—")}</td>
+        <td>${escapeHtml(alt.possibleTradeOffs || "—")}<span class="channel-sub">Effort: ${escapeHtml(alt.operationalComplexity || "—")}</span></td>
+        <td>${escapeHtml(alt.risks || "—")}</td>
+        <td>${escapeHtml(alt.dataConfidence || "—")}</td>
+        <td class="${alt.recommended ? "cmp-why-preferred" : ""}">${escapeHtml(why)}</td>
+      </tr>`;
+  }).join("");
+
+  body.innerHTML = `
+    ${rationale ? `<p class="muted">${escapeHtml(rationale)}</p>` : ""}
+    <div class="scroll">
+      <table class="compact-table">
+        <thead>
+          <tr>
+            <th>Option</th>
+            <th>Eligible?</th>
+            <th>Supporting evidence</th>
+            <th>Expected benefit</th>
+            <th>Trade-offs &amp; effort</th>
+            <th>Risks</th>
+            <th>Confidence</th>
+            <th>Why preferred</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+}
+
+function renderDecisionRecordedCard(rec, allRecs) {
   const outcomeCard = document.getElementById("copilotOutcomeCard");
   const outcomeBody = document.getElementById("copilotOutcomeBody");
   const outcomeBadge = document.getElementById("copilotOutcomeBadge");
+  renderDecisionAuditCard(allRecs || [], rec, outcomeCard, outcomeBody, outcomeBadge);
+
+  // renderDecisionAuditCard replaces outcomeBody.innerHTML, so re-create the banner if needed.
+  let banner = document.getElementById("decisionRecordedBanner");
+  if (!banner && outcomeBody) {
+    banner = document.createElement("div");
+    banner.id = "decisionRecordedBanner";
+    banner.className = "decision-confirmation hidden";
+    outcomeBody.prepend(banner);
+  }
+  if (!banner) return;
+  if (!rec || rec.status === "PENDING_APPROVAL") {
+    banner.classList.add("hidden");
+    return;
+  }
+  const verb = (rec.status === "REJECTED" || rec.status === "FAILED") ? "declined" : "approved";
+  const rawTs = rec.decidedAt || rec.approvedAt || rec.rejectedAt;
+  const when = rawTs ? new Date(rawTs).toLocaleString() : "an earlier point";
+  banner.textContent = `Decision recorded — you ${verb} this action on ${when}.`
+    + (rec.lastActionBy ? ` Recorded by ${rec.lastActionBy}.` : "");
+  banner.classList.remove("hidden");
+}
+
+function renderDataQualityImpact(dq) {
+  // renderDataQualityPanel replaces copilotDataQualityBody.innerHTML, so re-create the note if needed.
+  let el = document.getElementById("copilotDataQualityImpact");
+  if (!el) {
+    const parent = document.getElementById("copilotDataQualityBody");
+    if (!parent) return;
+    el = document.createElement("div");
+    el.id = "copilotDataQualityImpact";
+    el.className = "reliability-note hidden";
+    parent.appendChild(el);
+  }
+  const summary = Array.isArray(dq?.impactSummary) ? dq.impactSummary.filter(Boolean).join(" ") : "";
+  const issues = Array.isArray(dq?.issues) ? dq.issues : [];
+  const issueImpacts = issues.map((i) => i?.impact).filter(Boolean).join(" ");
+  const reason = summary || issueImpacts;
+  if (!reason) {
+    el.classList.add("hidden");
+    el.innerHTML = "";
+    return;
+  }
+  el.classList.remove("hidden");
+  el.innerHTML = `<div class="muted"><strong>Data quality impact:</strong> Because ${escapeHtml(reason)}, some insights rely on fewer records than usual; treat the below as a guide, not a guarantee.</div>`;
+}
+
+function renderCopilotRecommendations(recommendations, status, consent) {
+  const resultEl = document.getElementById("copilotResultBody");
   if (!resultEl) return;
 
-  if (!recommendations || recommendations.length === 0) {
-    outcomeCard?.classList.add("hidden");
+  const rec = recommendations?.[0] || null;
+  state.copilot.recommendations = Array.isArray(recommendations) ? recommendations : [];
+  state.copilot.latest = rec;
+  state.copilot.status = status || null;
+  if (consent !== undefined) state.copilot.consent = consent || null;
+
+  if (!rec) {
+    hidePanels();
+    document.getElementById("copilotOutcomeCard")?.classList.add("hidden");
+    document.getElementById("copilotImpactCard")?.classList.add("hidden");
     const offlineBanner = !status?.aiCoreConfigured
       ? `<div class="copilot-placeholder" style="border-color:#fca5a5;color:#991b1b;background:#fef2f2;">
           <strong>Central Java ML Models Unavailable (${escapeHtml(status?.modelStatus || "OFFLINE")})</strong><br>
@@ -1083,170 +1517,28 @@ function renderCopilotRecommendations(recommendations, status) {
           Grant DPDP consent, upload merchant transactions, and click <strong>Analyze Business &amp; Recommend</strong> to inspect business insights, supporting evidence, alternative options, and compliant next steps.
         </div>`;
     resultEl.innerHTML = offlineBanner;
+    updateJourneyStepper(consent ?? state.copilot.consent, status, recommendations);
     return;
   }
 
-  const rec = recommendations[0];
-  const category = rec.recommendationCategory || rec.opportunityType || rec.recommendedAction;
-  const relStatus = rec.reliabilityStatus || "VALID";
-  const dqStatus = rec.dataQualityStatus || "GOOD";
-  const eligBadge = rec.eligibleAbove1L
-    ? '<span class="badge badge-failed">&gt; &#8377;1L/MO ELIGIBLE</span>'
-    : '<span class="badge badge-success">&lt; &#8377;1L/MO EXEMPT</span>';
-  const patternBadge = relStatus === "UNSUPPORTED_PROFILE"
-    ? `<span class="badge badge-failed">OUTSIDE BASELINE</span>`
-    : (rec.anomalyDetected
-        ? `<span class="badge badge-pending">UNUSUAL SHIFT DETECTED</span>`
-        : `<span class="badge badge-success">NORMAL OPERATING PATTERN</span>`);
+  resultEl.innerHTML = `<div class="summary-banner">Analysis complete. Review the plain-language answers, evidence, and options below.</div>`;
 
-  const approvalButtons = rec.status === "PENDING_APPROVAL"
-    ? `<div class="copilot-approval-bar">
-        <button id="approveCopilotBtn" class="btn-primary-sm" type="button">Approve Recommendation</button>
-        <button id="rejectCopilotBtn" class="btn-danger-outline" type="button">Decline Recommendation</button>
-      </div>`
-    : rec.status === "APPROVED"
-      ? `<div class="copilot-approval-bar">
-          <span class="badge badge-success">APPROVED BY MERCHANT</span>
-          <button id="activateCopilotBtn" class="btn-primary-sm" type="button">Simulate Activation / Measure Impact</button>
-        </div>`
-      : rec.status === "ACTIVATED"
-        ? `<div class="copilot-approval-bar">
-            <span class="badge badge-pending">ACTIVATED (PROTOTYPE)</span>
-            <button id="completeCopilotBtn" class="btn-primary-sm" type="button">Complete &amp; Record Outcome</button>
-          </div>`
-        : `<div class="copilot-approval-bar"><span class="badge badge-neutral">FINALIZED: ${escapeHtml(rec.status)}</span></div>`;
-
-  const ev = rec.structuredEvidence || {
-    observedFacts: rec.observedFacts || [],
-    detectedPatterns: [],
-    possibleExplanations: rec.possibleExplanations || [],
-    recommendedActions: [rec.actionTitle],
-    expectedOutcomes: [rec.merchantBenefitSummary],
-    limitationsAndUncertainty: [rec.simulationNotice || ""]
-  };
-
-  const comparison = rec.comparison;
-  const comparisonHtml = (comparison && comparison.alternatives && comparison.alternatives.length)
-    ? `<div class="comparison-table-wrap">
-        <div class="panel-head" style="margin-bottom:8px;">
-          <div>
-            <small>OPTION COMPARISON &amp; SUITABILITY</small>
-            <h4 style="margin:2px 0 0;">Compare Recommended Action vs Alternatives</h4>
-          </div>
-          <span class="badge badge-neutral">PREFERRED: ${escapeHtml(comparison.preferredCategory)}</span>
-        </div>
-        <p class="muted" style="margin-bottom:10px;">${escapeHtml(comparison.preferredRationale || "")}</p>
-        <div class="scroll">
-          <table class="compact-table">
-            <thead>
-              <tr>
-                <th>Option &amp; Category</th>
-                <th>Eligibility Check</th>
-                <th>Expected Benefit</th>
-                <th>Trade-offs &amp; Effort</th>
-                <th>Confidence / Risk</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${comparison.alternatives.map((alt) => `
-                <tr class="${alt.recommended ? "comparison-row-preferred" : ""}">
-                  <td>
-                    <strong>${escapeHtml(categoryFriendlyLabel(alt.recommendationCategory))}</strong>
-                    ${alt.recommended ? ' <span class="badge badge-success">PREFERRED</span>' : ""}
-                    <span class="channel-sub">${escapeHtml(alt.title)}</span>
-                  </td>
-                  <td>
-                    <span class="badge ${alt.eligible ? "badge-success" : "badge-neutral"}">${alt.eligible ? "Eligible" : "Not Triggered / Blocked"}</span>
-                    <span class="channel-sub">${escapeHtml(alt.eligibilityRequirements)}</span>
-                  </td>
-                  <td>${escapeHtml(alt.expectedBenefit)}</td>
-                  <td>
-                    ${escapeHtml(alt.possibleTradeOffs)}
-                    <span class="channel-sub">Effort: ${escapeHtml(alt.operationalComplexity)}</span>
-                  </td>
-                  <td>
-                    ${escapeHtml(alt.dataConfidence)}
-                    <span class="channel-sub">Risk: ${escapeHtml(alt.risks)}</span>
-                  </td>
-                </tr>`).join("")}
-            </tbody>
-          </table>
-        </div>
-      </div>`
-    : "";
-
-  resultEl.innerHTML = `
-    <div class="copilot-metrics">
-      <div class="copilot-kpi">
-        <small>Business Priority</small>
-        <strong style="font-size:15px;">${escapeHtml(categoryFriendlyLabel(category))}</strong>
-        <small>Risk: ${escapeHtml(rec.riskLevel)} &middot; Data: ${escapeHtml(friendlyQualityLabel(dqStatus))}</small>
-      </div>
-      <div class="copilot-kpi">
-        <small>Operating Pattern &amp; Reliability</small>
-        <strong style="font-size:15px;">${escapeHtml(friendlyReliabilityLabel(relStatus))}</strong>
-        ${patternBadge}
-      </div>
-      <div class="copilot-kpi">
-        <small>30-Day Volume Outlook</small>
-        <strong>${formatCurrency(rec.projected30dVolumeInr || rec.monthlyUpiVolume)}</strong>
-        <small>Estimate range: ${formatCurrency(rec.forecastLowerInr || 0)} &ndash; ${formatCurrency(rec.forecastUpperInr || 0)}</small>
-      </div>
-      <div class="copilot-kpi">
-        <small>Monthly UPI Threshold</small>
-        <strong>${formatCurrency(rec.monthlyUpiVolume)}</strong>
-        ${eligBadge}
-      </div>
-    </div>
-
-    <div class="explain-split">
-      <div class="copilot-explain-box" style="margin-bottom:0;">
-        <h4>Observed Facts (Strictly From Your Ledger)</h4>
-        ${renderEvidenceList(ev.observedFacts, rec.whyExplanation)}
-      </div>
-      <div class="copilot-explain-box" style="margin-bottom:0;border-left-color:#d97706;">
-        <h4>Detected Patterns &amp; Possible Explanations</h4>
-        ${renderEvidenceList([...(ev.detectedPatterns || []), ...(ev.possibleExplanations || [])], "Inspect full evidence below.")}
-      </div>
-    </div>
-
-    <div class="copilot-action-card" style="margin-top:14px;">
-      <div class="copilot-action-head">
-        <div>
-          <span class="badge badge-neutral">${escapeHtml(actionDisplayName(rec.recommendedAction))}</span>
-          <span class="badge ${qualityBadgeClass(relStatus)}">${escapeHtml(friendlyReliabilityLabel(relStatus))}</span>
-        </div>
-        <span class="badge badge-success">&#10003; ${escapeHtml(rec.complianceNotes)}</span>
-      </div>
-      <h4>${escapeHtml(rec.actionTitle)}</h4>
-      <p>${escapeHtml(rec.actionRationale)}</p>
-      ${rec.eligibilityRequirements ? `<p style="margin-top:6px;"><strong>Eligibility Check:</strong> ${escapeHtml(rec.eligibilityRequirements)}</p>` : ""}
-      <p style="margin-top:6px;"><strong>Expected Outcome:</strong> ${escapeHtml(rec.merchantBenefitSummary)}</p>
-      ${rec.possibleTradeOffs ? `<p style="margin-top:6px;"><strong>Trade-offs &amp; Considerations:</strong> ${escapeHtml(rec.possibleTradeOffs)}</p>` : ""}
-      <p style="margin-top:6px;" class="muted"><strong>Uncertainty &amp; Limitations:</strong> ${escapeHtml((ev.limitationsAndUncertainty || []).join(" "))} ${escapeHtml(rec.simulationNotice || "")}</p>
-      ${approvalButtons}
-    </div>
-
-    <details class="evidence-details">
-      <summary>Inspect Full 6-Part Evidence Breakdown (Observed, Patterns, Hypotheses, Actions, Outcomes, Limitations)</summary>
-      <div class="evidence-grid-6">
-        <div class="copilot-explain-box" style="margin-bottom:0;"><h4>1. Observed Facts</h4>${renderEvidenceList(ev.observedFacts, "None")}</div>
-        <div class="copilot-explain-box" style="margin-bottom:0;"><h4>2. Detected Patterns</h4>${renderEvidenceList(ev.detectedPatterns, "None")}</div>
-        <div class="copilot-explain-box" style="margin-bottom:0;border-left-color:#d97706;"><h4>3. Possible Explanations (Hypotheses)</h4>${renderEvidenceList(ev.possibleExplanations, "None")}</div>
-        <div class="copilot-explain-box" style="margin-bottom:0;border-left-color:#16a34a;"><h4>4. Recommended Actions</h4>${renderEvidenceList(ev.recommendedActions, rec.actionTitle)}</div>
-        <div class="copilot-explain-box" style="margin-bottom:0;"><h4>5. Expected Outcomes</h4>${renderEvidenceList(ev.expectedOutcomes, rec.merchantBenefitSummary)}</div>
-        <div class="copilot-explain-box" style="margin-bottom:0;border-left-color:#64748b;"><h4>6. Limitations &amp; Uncertainty</h4>${renderEvidenceList(ev.limitationsAndUncertainty, rec.simulationNotice)}</div>
-      </div>
-    </details>
-
-    ${comparisonHtml}`;
-
-  document.getElementById("approveCopilotBtn")?.addEventListener("click", () => handleCopilotDecision(rec.id, "approve"));
-  document.getElementById("rejectCopilotBtn")?.addEventListener("click", () => handleCopilotDecision(rec.id, "reject"));
-  document.getElementById("activateCopilotBtn")?.addEventListener("click", () => handleCopilotDecision(rec.id, "activate"));
-  document.getElementById("completeCopilotBtn")?.addEventListener("click", () => handleCopilotDecision(rec.id, "complete"));
-
-  renderDecisionAuditCard(recommendations, rec, outcomeCard, outcomeBody, outcomeBadge);
+  renderValidationCard(state.copilot.lastImportResult, status);
+  renderMerchantOverviewStrip(status, latestWorkspaceSnapshot, rec);
+  renderDataQualityPanel(status, rec);
+  renderDataQualityImpact(rec.dataQuality || status?.dataQuality);
+  renderBusinessAnswers(rec, status, latestWorkspaceSnapshot);
+  renderEvidenceCard(rec);
+  renderActionReviewCard(rec);
+  renderComparisonCard(rec);
+  renderDecisionRecordedCard(rec, recommendations);
+  renderImpactMeasurementCard(
+    rec,
+    state.copilot.baseline,
+    state.copilot.impact,
+    state.copilot.impactHistory
+  );
+  updateJourneyStepper(consent ?? state.copilot.consent, status, recommendations);
 }
 
 function renderDecisionAuditCard(recommendations, rec, outcomeCard, outcomeBody, outcomeBadge) {
@@ -1308,6 +1600,493 @@ function renderDecisionAuditCard(recommendations, rec, outcomeCard, outcomeBody,
       ${transitions}
     </div>
     ${priorRuns}`;
+}
+
+function isMissingNumber(val) {
+  return val === null || val === undefined || val === "" || Number.isNaN(Number(val));
+}
+
+function formatOptionalCurrency(val, digits = 0) {
+  return isMissingNumber(val) ? "N/A" : formatCurrency(val, digits);
+}
+
+function formatOptionalPct(val, digits = 2) {
+  return isMissingNumber(val) ? "N/A" : `${Number(val).toFixed(digits)}%`;
+}
+
+function formatOptionalNumber(val) {
+  return isMissingNumber(val) ? "N/A" : new Intl.NumberFormat("en-IN").format(Number(val));
+}
+
+function formatOptionalDateTime(val) {
+  if (!val) return "N/A";
+  const d = new Date(val);
+  return Number.isNaN(d.getTime()) ? String(val) : d.toLocaleString();
+}
+
+function formatDateRange(start, end) {
+  if (!start && !end) return "N/A";
+  return `${formatOptionalDateTime(start)} — ${formatOptionalDateTime(end)}`;
+}
+
+function formatMetricValue(val, unit, signed = false) {
+  if (isMissingNumber(val)) return "N/A";
+  const num = Number(val);
+  const sign = signed && num > 0 ? "+" : "";
+  const upperUnit = String(unit || "").toUpperCase();
+  if (upperUnit === "INR" || upperUnit === "CURRENCY") {
+    return `${sign}${formatCurrency(num, 2)}`;
+  }
+  if (upperUnit === "PCT" || upperUnit === "%" || upperUnit === "PERCENT") {
+    return `${sign}${num.toFixed(2)}%`;
+  }
+  if (upperUnit === "PP" || upperUnit === "PERCENTAGE_POINTS") {
+    return `${sign}${num.toFixed(2)} pp`;
+  }
+  if (upperUnit === "HOURS" || upperUnit === "HRS") {
+    return `${sign}${num.toFixed(2)} hrs`;
+  }
+  return `${sign}${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(num)}`;
+}
+
+function directionBadgeClass(direction) {
+  const d = String(direction || "").toUpperCase();
+  if (d === "IMPROVED" || d === "POSITIVE" || d === "UP") return "badge-success";
+  if (d === "DETERIORATED" || d === "DECLINED" || d === "WORSE" || d === "NEGATIVE") return "badge-failed";
+  if (d === "UNAVAILABLE" || d === "INSUFFICIENT_DATA") return "badge-pending";
+  return "badge-neutral";
+}
+
+function renderImpactBaseline(baseline) {
+  const el = document.getElementById("impactBaselineSection");
+  if (!el) return;
+
+  if (!baseline) {
+    el.innerHTML = `
+      <h4>A. Pre-Intervention Baseline Snapshot</h4>
+      <p class="muted">No baseline snapshot captured yet. Approve the recommendation to capture an immutable baseline.</p>`;
+    return;
+  }
+
+  if (!baseline.available) {
+    el.innerHTML = `
+      <h4>A. Pre-Intervention Baseline Snapshot</h4>
+      <div class="reliability-note">
+        <strong>Baseline unavailable:</strong> ${escapeHtml(baseline.unavailableReason || "No eligible baseline transactions were found.")}
+      </div>
+      <p class="muted" style="margin-top:8px;">
+        Category: ${escapeHtml(baseline.recommendationCategory || "N/A")} &middot;
+        Model: ${escapeHtml(baseline.modelVersion || "N/A")} &middot;
+        Data Quality: ${escapeHtml(baseline.dataQualityStatus || "N/A")}
+      </p>`;
+    return;
+  }
+
+  const settlementHtml = baseline.settlementMetricsAvailable
+    ? `
+      <div class="impact-kv"><small>Pending Settlement</small><strong>${escapeHtml(formatOptionalCurrency(baseline.pendingSettlementInr, 2))}</strong></div>
+      <div class="impact-kv"><small>Avg Settlement Delay</small><strong>${isMissingNumber(baseline.avgSettlementDelayHours) ? "N/A" : `${Number(baseline.avgSettlementDelayHours).toFixed(2)} hrs`}</strong></div>`
+    : `<div class="impact-kv" style="grid-column:span 2;"><small>Settlement Metrics</small><strong>Unavailable for this baseline snapshot</strong></div>`;
+
+  el.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+      <h4 style="margin:0;">A. Pre-Intervention Baseline Snapshot</h4>
+      <span class="badge badge-neutral">${escapeHtml(baseline.reliabilityStatus || "N/A")} &middot; ${escapeHtml(baseline.dataQualityStatus || "N/A")}</span>
+    </div>
+    <p class="muted" style="margin-bottom:10px;">
+      Measurement Period: ${escapeHtml(formatDateRange(baseline.measurementStart, baseline.measurementEnd))}
+      &middot; Captured: ${escapeHtml(formatOptionalDateTime(baseline.capturedAt))}
+      &middot; Batch: ${escapeHtml(baseline.sourceBatchId || "N/A")}
+    </p>
+    <div class="impact-kv-grid">
+      <div class="impact-kv"><small>Transactions</small><strong>${escapeHtml(formatOptionalNumber(baseline.transactionCount))}</strong></div>
+      <div class="impact-kv"><small>Total Volume</small><strong>${escapeHtml(formatOptionalCurrency(baseline.totalVolumeInr, 2))}</strong></div>
+      <div class="impact-kv"><small>Success Rate</small><strong>${escapeHtml(formatOptionalPct(baseline.successRatePct))}</strong></div>
+      <div class="impact-kv"><small>Failure Rate</small><strong>${escapeHtml(formatOptionalPct(baseline.failureRatePct))}</strong></div>
+      <div class="impact-kv"><small>Avg Ticket</small><strong>${escapeHtml(formatOptionalCurrency(baseline.avgTicketInr, 2))}</strong></div>
+      <div class="impact-kv"><small>UPI Share</small><strong>${escapeHtml(formatOptionalPct(baseline.upiSharePct))}</strong></div>
+      <div class="impact-kv"><small>Card / Other Share</small><strong>${escapeHtml(formatOptionalPct(baseline.cardOtherSharePct))}</strong></div>
+      <div class="impact-kv"><small>High-Ticket Fail Rate (${escapeHtml(formatOptionalNumber(baseline.highTicketCount))} txns)</small><strong>${escapeHtml(formatOptionalPct(baseline.highTicketFailureRatePct))}</strong></div>
+      ${settlementHtml}
+    </div>`;
+}
+
+function renderImpactIntervention(rec, intervention) {
+  const el = document.getElementById("impactInterventionSection");
+  if (!el) return;
+
+  const title = intervention?.description || rec?.actionTitle || "N/A";
+  const category = intervention?.recommendationCategory || rec?.recommendationCategory || "N/A";
+  const status = intervention?.interventionStatus || rec?.status || "N/A";
+  const approvedAt = intervention?.approvedAt || rec?.approvedAt;
+  const activatedAt = intervention?.activatedAt || rec?.activatedAt;
+  const completedAt = intervention?.completedAt || rec?.completedAt;
+  const period = formatDateRange(intervention?.measurementStart, intervention?.measurementEnd);
+
+  el.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+      <h4 style="margin:0;">B. Intervention Tracking</h4>
+      <span class="badge ${statusBadgeClass(status)}">${escapeHtml(status)}</span>
+    </div>
+    <p style="margin:0 0 10px;font-size:13px;"><strong>${escapeHtml(title)}</strong> <span class="muted">(${escapeHtml(category)})</span></p>
+    <div class="impact-kv-grid">
+      <div class="impact-kv"><small>Approved At</small><strong>${escapeHtml(formatOptionalDateTime(approvedAt))}</strong></div>
+      <div class="impact-kv"><small>Activated At</small><strong>${escapeHtml(formatOptionalDateTime(activatedAt))}</strong></div>
+      <div class="impact-kv"><small>Completed At</small><strong>${escapeHtml(formatOptionalDateTime(completedAt))}</strong></div>
+      <div class="impact-kv"><small>Post Measurement Period</small><strong>${escapeHtml(period)}</strong></div>
+    </div>`;
+}
+
+function renderImpactUploadSection(rec, uploadResult) {
+  const guidanceEl = document.getElementById("impactUploadGuidance");
+  const fileInput = document.getElementById("postCsvFileInput");
+  const uploadBtn = document.getElementById("uploadPostCsvBtn");
+  const measureBtn = document.getElementById("measureImpactBtn");
+  const summaryEl = document.getElementById("postCsvUploadSummary");
+
+  const allowedStatuses = new Set(["APPROVED", "ACTIVATED", "COMPLETED"]);
+  const isAllowed = Boolean(rec && allowedStatuses.has(String(rec.status || "").toUpperCase()));
+
+  if (fileInput) fileInput.disabled = !isAllowed;
+  if (uploadBtn) uploadBtn.disabled = !isAllowed;
+  if (measureBtn) measureBtn.disabled = !isAllowed;
+
+  if (guidanceEl) {
+    guidanceEl.textContent = isAllowed
+      ? "Upload a post-intervention CSV ledger, then click Measure Before/After Impact to compare against the baseline."
+      : `Post-intervention upload is disabled while recommendation status is ${rec?.status || "PENDING"}. Approve the recommendation first (APPROVED, ACTIVATED, or COMPLETED) to unlock measurement.`;
+  }
+
+  if (summaryEl) {
+    if (!uploadResult) {
+      summaryEl.innerHTML = "";
+    } else {
+      summaryEl.innerHTML = `
+        <div class="impact-kv-grid" style="margin-top:10px;">
+          <div class="impact-kv"><small>Batch ID</small><strong>${escapeHtml(uploadResult.batchId || "N/A")}</strong></div>
+          <div class="impact-kv"><small>Post Period</small><strong>${escapeHtml(formatDateRange(uploadResult.measurementStart, uploadResult.measurementEnd))}</strong></div>
+          <div class="impact-kv"><small>Valid / Inserted</small><strong>${escapeHtml(formatOptionalNumber(uploadResult.validRowCount))} / ${escapeHtml(formatOptionalNumber(uploadResult.insertedCount))}</strong></div>
+          <div class="impact-kv"><small>Skipped / Rejected</small><strong>${escapeHtml(formatOptionalNumber(uploadResult.duplicateSkippedCount))} / ${escapeHtml(formatOptionalNumber(uploadResult.rejectedCount))}</strong></div>
+        </div>`;
+    }
+  }
+}
+
+function renderImpactComparability(comparability) {
+  const el = document.getElementById("impactComparabilityBanner");
+  if (!el) return;
+  if (!comparability) {
+    el.classList.add("hidden");
+    el.innerHTML = "";
+    return;
+  }
+
+  el.classList.remove("hidden");
+  const status = String(comparability.status || "UNKNOWN").toUpperCase();
+  const badgeClass = status === "COMPARABLE" ? "badge-success" : (status === "NOT_COMPARABLE" || status === "BLOCKED" ? "badge-failed" : "badge-pending");
+
+  const warningsHtml = Array.isArray(comparability.warnings) && comparability.warnings.length
+    ? `<div><strong>Warnings:</strong>${renderEvidenceList(comparability.warnings, "")}</div>`
+    : "";
+  const blockingHtml = Array.isArray(comparability.blockingReasons) && comparability.blockingReasons.length
+    ? `<div style="color:#991b1b;"><strong>Blocking Reasons:</strong>${renderEvidenceList(comparability.blockingReasons, "")}</div>`
+    : "";
+  const passedHtml = Array.isArray(comparability.checksPassed) && comparability.checksPassed.length
+    ? `<div><strong>Checks Passed:</strong>${renderEvidenceList(comparability.checksPassed, "")}</div>`
+    : "";
+
+  el.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+      <h4 style="margin:0;">Comparability Check</h4>
+      <span class="badge ${badgeClass}">${escapeHtml(comparability.status || "N/A")}</span>
+    </div>
+    <p class="muted" style="margin-bottom:8px;">
+      Baseline Days: ${escapeHtml(formatOptionalNumber(comparability.baselineDurationDays))} &middot;
+      Post Days: ${escapeHtml(formatOptionalNumber(comparability.postDurationDays))} &middot;
+      Normalized to Daily: ${comparability.normalizedToDaily ? "Yes" : "No"}
+    </p>
+    ${blockingHtml}
+    ${warningsHtml}
+    ${passedHtml}`;
+}
+
+function renderImpactComparisonTable(impact) {
+  const el = document.getElementById("impactComparisonSection");
+  if (!el) return;
+
+  const metrics = Array.isArray(impact?.metrics) ? impact.metrics : [];
+  if (!impact || metrics.length === 0) {
+    el.innerHTML = `
+      <h4>D. Before / After Metric Comparison</h4>
+      <p class="muted">No before/after comparison available yet. Upload a post-intervention CSV and run Measure Before/After Impact.</p>`;
+    return;
+  }
+
+  const rowsHtml = metrics.map((m) => {
+    const baseStr = m.available ? formatMetricValue(m.baselineValue, m.unit) : "N/A";
+    const postStr = m.available ? formatMetricValue(m.postValue, m.unit) : "N/A";
+    const absStr = m.available ? formatMetricValue(m.absoluteDiff, m.unit, true) : "N/A";
+    let changeStr = "N/A";
+    if (m.available) {
+      if (!isMissingNumber(m.percentagePointDiff)) {
+        const pp = Number(m.percentagePointDiff);
+        changeStr = `${pp > 0 ? "+" : ""}${pp.toFixed(2)} pp`;
+      } else if (!isMissingNumber(m.pctDiff)) {
+        const pct = Number(m.pctDiff);
+        changeStr = `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%`;
+      }
+    }
+    const dir = m.direction || (m.available ? "UNCHANGED" : "UNAVAILABLE");
+    const note = m.explanation || (m.available ? "Measured" : "Metric unavailable");
+
+    return `
+      <tr>
+        <td><strong>${escapeHtml(m.label || m.metricKey || "Metric")}</strong></td>
+        <td>${escapeHtml(baseStr)}</td>
+        <td>${escapeHtml(postStr)}</td>
+        <td>${escapeHtml(absStr)}</td>
+        <td>${escapeHtml(changeStr)}</td>
+        <td><span class="badge ${directionBadgeClass(dir)}">${escapeHtml(dir)}</span></td>
+        <td>${escapeHtml(note)}</td>
+      </tr>`;
+  }).join("");
+
+  el.innerHTML = `
+    <h4>D. Before / After Metric Comparison</h4>
+    <div class="table-wrap" style="margin-top:8px;">
+      <table>
+        <thead>
+          <tr>
+            <th>Metric</th>
+            <th>Baseline</th>
+            <th>Post-Intervention</th>
+            <th>Absolute Diff</th>
+            <th>% / pp Change</th>
+            <th>Direction</th>
+            <th>Availability / Explanation</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>`;
+}
+
+function renderImpactInterpretation(interpretation) {
+  const el = document.getElementById("impactInterpretationSection");
+  if (!el) return;
+
+  if (!interpretation) {
+    el.innerHTML = `
+      <h4>E. Honest Impact Interpretation</h4>
+      <p class="muted">No impact interpretation available yet.</p>`;
+    return;
+  }
+
+  const reliability = interpretation.comparisonReliability || "N/A";
+  el.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+      <h4 style="margin:0;">E. Honest Impact Interpretation</h4>
+      <span class="badge badge-neutral">Reliability: ${escapeHtml(reliability)}</span>
+    </div>
+    <p style="margin:0 0 8px;font-size:13.5px;font-weight:600;">${escapeHtml(interpretation.overallHeadline || "No headline available.")}</p>
+    <div class="impact-interpretation-grid">
+      <div class="impact-interpretation-box">
+        <strong>Improvements</strong>
+        ${renderEvidenceList(interpretation.improvements, "None observed")}
+      </div>
+      <div class="impact-interpretation-box">
+        <strong>Deteriorations</strong>
+        ${renderEvidenceList(interpretation.deteriorations, "None observed")}
+      </div>
+      <div class="impact-interpretation-box">
+        <strong>Unchanged Metrics</strong>
+        ${renderEvidenceList(interpretation.unchangedMetrics, "None")}
+      </div>
+      <div class="impact-interpretation-box">
+        <strong>Missing / Unavailable Metrics</strong>
+        ${renderEvidenceList(interpretation.missingMetrics, "None")}
+      </div>
+    </div>
+    <div class="reliability-note" style="margin-top:10px;">
+      <strong>Limitations &amp; Non-Causal Caveats:</strong>
+      ${renderEvidenceList(interpretation.limitations, "No additional limitations reported.")}
+    </div>`;
+}
+
+function renderImpactForecastVsActual(forecastVsActual) {
+  const el = document.getElementById("impactForecastSection");
+  if (!el) return;
+
+  if (!forecastVsActual) {
+    el.innerHTML = `
+      <h4>F. Forecast vs Actual</h4>
+      <p class="muted">No forecast-vs-actual comparison available yet.</p>`;
+    return;
+  }
+
+  const rangeStr = (!isMissingNumber(forecastVsActual.forecastLowerInr) || !isMissingNumber(forecastVsActual.forecastUpperInr))
+    ? `${formatOptionalCurrency(forecastVsActual.forecastLowerInr, 2)} – ${formatOptionalCurrency(forecastVsActual.forecastUpperInr, 2)}`
+    : "N/A";
+  const errPctStr = isMissingNumber(forecastVsActual.forecastErrorPct)
+    ? ""
+    : ` (${Number(forecastVsActual.forecastErrorPct) > 0 ? "+" : ""}${Number(forecastVsActual.forecastErrorPct).toFixed(2)}%)`;
+
+  el.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+      <h4 style="margin:0;">F. Forecast vs Actual</h4>
+      <span class="badge ${forecastVsActual.comparable ? "badge-success" : "badge-pending"}">${forecastVsActual.comparable ? "COMPARABLE" : "NOT COMPARABLE"}</span>
+    </div>
+    <div class="impact-kv-grid">
+      <div class="impact-kv"><small>Original Forecast</small><strong>${escapeHtml(formatOptionalCurrency(forecastVsActual.originalForecastInr, 2))}</strong></div>
+      <div class="impact-kv"><small>Uncertainty Range</small><strong>${escapeHtml(rangeStr)}</strong></div>
+      <div class="impact-kv"><small>Observed Post Result</small><strong>${escapeHtml(formatOptionalCurrency(forecastVsActual.observedPostResultInr, 2))}</strong></div>
+      <div class="impact-kv"><small>Forecast Error</small><strong>${escapeHtml(formatOptionalCurrency(forecastVsActual.forecastErrorInr, 2))}${escapeHtml(errPctStr)}</strong></div>
+      <div class="impact-kv"><small>Baseline-to-Post Change</small><strong>${escapeHtml(formatOptionalCurrency(forecastVsActual.baselineToPostChangeInr, 2))}</strong></div>
+      <div class="impact-kv"><small>Model Version</small><strong>${escapeHtml(forecastVsActual.modelVersion || "N/A")}</strong></div>
+      <div class="impact-kv"><small>Horizon</small><strong>${isMissingNumber(forecastVsActual.forecastHorizonDays) ? "N/A" : `${forecastVsActual.forecastHorizonDays} days`}</strong></div>
+      <div class="impact-kv"><small>Prediction Timestamp</small><strong>${escapeHtml(formatOptionalDateTime(forecastVsActual.predictionTimestamp))}</strong></div>
+    </div>
+    ${forecastVsActual.explanation ? `<p style="margin:10px 0 4px;font-size:12.5px;">${escapeHtml(forecastVsActual.explanation)}</p>` : ""}
+    ${forecastVsActual.uncertaintyNote ? `<p class="muted" style="margin:0;font-size:12px;">${escapeHtml(forecastVsActual.uncertaintyNote)}</p>` : ""}`;
+}
+
+function renderImpactHistory(history) {
+  const el = document.getElementById("impactHistorySection");
+  if (!el) return;
+
+  const list = Array.isArray(history) ? history : [];
+  if (list.length === 0) {
+    el.innerHTML = `
+      <h4>Impact Measurement History</h4>
+      <p class="muted">No prior impact measurements recorded yet.</p>`;
+    return;
+  }
+
+  el.innerHTML = `
+    <h4>Impact Measurement History (${list.length})</h4>
+    <ul class="timeline-list">
+      ${list.map((item) => `
+        <li class="timeline-item">
+          <div>
+            <strong>Recommendation #${escapeHtml(item.recommendationId ?? "N/A")} &middot; ${escapeHtml(item.interpretation?.overallHeadline || "Impact measurement recorded")}</strong>
+            <span class="channel-sub">Measured: ${escapeHtml(formatOptionalDateTime(item.measuredAt))} &middot; Version: ${escapeHtml(item.calculationVersion || "N/A")}</span>
+          </div>
+          <span class="badge badge-neutral">${escapeHtml(item.interpretation?.comparisonReliability || item.comparability?.status || "RECORDED")}</span>
+        </li>`).join("")}
+    </ul>`;
+}
+
+function renderImpactMeasurementCard(rec, baseline, impact, history) {
+  const card = document.getElementById("copilotImpactCard");
+  const badge = document.getElementById("impactStatusBadge");
+  if (!card) return;
+
+  if (!rec) {
+    card.classList.add("hidden");
+    return;
+  }
+
+  card.classList.remove("hidden");
+  const effectiveBaseline = baseline || impact?.baseline || null;
+  if (badge) {
+    if (impact?.comparability?.status) {
+      badge.textContent = impact.comparability.status;
+      badge.className = impact.comparability.status === "COMPARABLE" ? "badge badge-success" : "badge badge-pending";
+    } else if (effectiveBaseline?.available) {
+      badge.textContent = "BASELINE CAPTURED";
+      badge.className = "badge badge-neutral";
+    } else {
+      badge.textContent = "PENDING";
+      badge.className = "badge badge-neutral";
+    }
+  }
+
+  renderImpactBaseline(effectiveBaseline);
+  renderImpactIntervention(rec, impact?.intervention || null);
+  renderImpactUploadSection(rec, state.copilot.postUploadResult);
+  renderImpactComparability(impact?.comparability || null);
+  renderImpactComparisonTable(impact);
+  renderImpactInterpretation(impact?.interpretation || null);
+  renderImpactForecastVsActual(impact?.forecastVsActual || null);
+  renderImpactHistory(history);
+}
+
+async function handlePostInterventionUpload(recId) {
+  const targetRecId = recId || state.copilot.latest?.id;
+  const fileInput = document.getElementById("postCsvFileInput");
+  const statusEl = document.getElementById("postCsvStatusMsg");
+  const errorListEl = document.getElementById("postCsvErrorList");
+
+  if (errorListEl) {
+    errorListEl.classList.add("hidden");
+    errorListEl.innerHTML = "";
+  }
+  if (!targetRecId) {
+    if (statusEl) statusEl.textContent = "No active recommendation selected.";
+    return;
+  }
+  if (!fileInput?.files || fileInput.files.length === 0) {
+    if (statusEl) statusEl.textContent = "Please choose a post-intervention .csv file first.";
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append("file", fileInput.files[0]);
+  if (statusEl) statusEl.textContent = "Uploading post-intervention CSV...";
+
+  try {
+    const result = await apiRequest(`/copilot/recommendations/${targetRecId}/impact/upload`, {
+      method: "POST",
+      body: formData,
+    });
+    state.copilot.postUploadResult = result;
+    if (statusEl) statusEl.textContent = result.message || "Post-intervention CSV uploaded.";
+    if (errorListEl && result.rejectedCount > 0 && Array.isArray(result.rowErrors) && result.rowErrors.length) {
+      errorListEl.classList.remove("hidden");
+      errorListEl.innerHTML = `<strong>Rejected ${result.rejectedCount} row(s):</strong><ul style="margin:4px 0 0;padding-left:18px;">`
+        + result.rowErrors.map((err) => `<li>${escapeHtml(err)}</li>`).join("")
+        + `</ul>`;
+    }
+    renderImpactUploadSection(state.copilot.latest, result);
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Post-intervention upload failed: ${err.message}`;
+  }
+}
+
+async function handleMeasureImpact(recId) {
+  const targetRecId = recId || state.copilot.latest?.id;
+  const statusEl = document.getElementById("postCsvStatusMsg");
+  if (!targetRecId) {
+    if (statusEl) statusEl.textContent = "No active recommendation selected.";
+    return;
+  }
+  if (statusEl) statusEl.textContent = "Measuring before/after impact...";
+  try {
+    const impact = await apiRequest(`/copilot/recommendations/${targetRecId}/impact/measure`, {
+      method: "POST",
+    });
+    state.copilot.impact = impact;
+    if (impact?.baseline) {
+      state.copilot.baseline = impact.baseline;
+    }
+    try {
+      const history = await apiRequestOptional("/copilot/impact/history");
+      if (Array.isArray(history)) {
+        state.copilot.impactHistory = history;
+      }
+    } catch {
+      // Keep existing history if refresh fails
+    }
+    if (statusEl) statusEl.textContent = "Impact measurement complete.";
+    renderImpactMeasurementCard(
+      state.copilot.latest,
+      state.copilot.baseline,
+      state.copilot.impact,
+      state.copilot.impactHistory
+    );
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Impact measurement failed: ${err.message}`;
+  }
 }
 
 async function handleGrantConsent() {
@@ -1403,6 +2182,8 @@ async function handleCsvUpload() {
       method: "POST",
       body: formData,
     });
+    state.copilot.lastImportResult = result;
+    renderValidationCard(result, state.copilot.status || null);
     const sourceTag = result.normalizedSource ? ` [${result.normalizedSource}]` : "";
     statusEl.textContent = `${result.message}${sourceTag}`;
     if (errorListEl && result.rejectedCount > 0 && Array.isArray(result.rowErrors) && result.rowErrors.length) {
@@ -1724,6 +2505,8 @@ document.getElementById("grantConsentBtn")?.addEventListener("click", handleGran
 document.getElementById("withdrawConsentBtn")?.addEventListener("click", handleWithdrawConsent);
 document.getElementById("runCopilotBtn")?.addEventListener("click", handleRunCopilot);
 document.getElementById("uploadCsvBtn")?.addEventListener("click", handleCsvUpload);
+document.getElementById("uploadPostCsvBtn")?.addEventListener("click", () => handlePostInterventionUpload());
+document.getElementById("measureImpactBtn")?.addEventListener("click", () => handleMeasureImpact());
 
 const csvInputEl = document.getElementById("csvFileInput");
 const csvDropzoneEl = document.getElementById("csvDropzone");

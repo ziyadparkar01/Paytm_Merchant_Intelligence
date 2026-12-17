@@ -24,6 +24,9 @@ public interface TransactionRepository
 
   List<Transaction> findByMerchantIdOrderByTransactionTimeDesc(String merchantId);
 
+  List<Transaction> findByMerchantIdAndImportBatchIdOrderByTransactionTimeDesc(
+      String merchantId, String importBatchId);
+
   List<Transaction> findByStatusIgnoreCaseOrderByTransactionTimeDesc(String status);
 
   List<Transaction> findByMerchantIdAndStatusIgnoreCaseOrderByTransactionTimeDesc(

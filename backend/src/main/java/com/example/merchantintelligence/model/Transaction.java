@@ -74,6 +74,9 @@ public class Transaction {
   @Column(name = "settled_at")
   private LocalDateTime settledAt;
 
+  @Column(name = "import_batch_id", length = 64)
+  private String importBatchId;
+
   public Transaction() {
   }
 
@@ -224,5 +227,13 @@ public class Transaction {
 
   public LocalDateTime getSettledAt() {
     return settledAt;
+  }
+
+  public String getImportBatchId() {
+    return importBatchId;
+  }
+
+  public void setImportBatchId(String importBatchId) {
+    this.importBatchId = importBatchId;
   }
 }

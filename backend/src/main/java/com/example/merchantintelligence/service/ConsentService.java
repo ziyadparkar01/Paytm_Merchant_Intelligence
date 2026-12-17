@@ -6,10 +6,13 @@ import com.example.merchantintelligence.model.MerchantConsent;
 import com.example.merchantintelligence.model.MerchantUser;
 import com.example.merchantintelligence.repository.CopilotRecommendationRepository;
 import com.example.merchantintelligence.repository.MerchantConsentRepository;
+import com.example.merchantintelligence.repository.LifecycleAuditRepository;
 import com.example.merchantintelligence.repository.MerchantUserRepository;
+import com.example.merchantintelligence.repository.RecommendationEvidenceRepository;
 import com.example.merchantintelligence.repository.TransactionRepository;
 import java.time.LocalDateTime;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,16 +33,31 @@ public class ConsentService {
   private final MerchantUserRepository userRepo;
   private final TransactionRepository txRepo;
   private final CopilotRecommendationRepository recRepo;
+  private final RecommendationEvidenceRepository evidenceRepo;
+  private final LifecycleAuditRepository auditRepo;
 
   public ConsentService(
       MerchantConsentRepository consentRepo,
       MerchantUserRepository userRepo,
       TransactionRepository txRepo,
       CopilotRecommendationRepository recRepo) {
+    this(consentRepo, userRepo, txRepo, recRepo, null, null);
+  }
+
+  @Autowired
+  public ConsentService(
+      MerchantConsentRepository consentRepo,
+      MerchantUserRepository userRepo,
+      TransactionRepository txRepo,
+      CopilotRecommendationRepository recRepo,
+      RecommendationEvidenceRepository evidenceRepo,
+      LifecycleAuditRepository auditRepo) {
     this.consentRepo = consentRepo;
     this.userRepo = userRepo;
     this.txRepo = txRepo;
     this.recRepo = recRepo;
+    this.evidenceRepo = evidenceRepo;
+    this.auditRepo = auditRepo;
   }
 
   public ConsentStatusResponse getStatus(String ownerSub) {
@@ -119,6 +137,14 @@ public class ConsentService {
         deletedTxns = txRepo.deleteByMerchantId(mid);
         deletedRecs = recRepo.deleteByMerchantId(mid);
       }
+    }
+
+    // DPDP erasure must also remove the new append-only evidence and audit projections.
+    if (evidenceRepo != null) {
+      evidenceRepo.deleteByOwnerSub(ownerSub);
+    }
+    if (auditRepo != null) {
+      auditRepo.deleteByOwnerSub(ownerSub);
     }
 
     return Map.of(
