@@ -1,23 +1,32 @@
 package com.example.merchantintelligence.ml;
 
+import com.example.merchantintelligence.model.Transaction;
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 
 /**
- * Generates clearly labeled synthetic anonymized merchant telemetry profiles
- * for reproducible offline model training and held-out validation.
+ * Simulates chronologically separated 60-day transaction histories for unique synthetic
+ * merchants. Features are extracted strictly from Days 1..30 via MerchantFeatureExtractor
+ * (ensuring identical training/inference preprocessing and zero future leakage), while
+ * target 30-day digital volume is observed chronologically from Days 31..60.
  */
 public final class SyntheticMerchantTrainingGenerator {
 
   public static final long TRAINING_SEED = 20260417L;
-  public static final String DATASET_ORIGIN = "SYNTHETIC_GENERATOR_V1";
+  public static final String DATASET_ORIGIN = "SYNTHETIC_CHRONO_LEDGER_V2";
+
+  private static final MerchantFeatureExtractor EXTRACTOR = new MerchantFeatureExtractor();
+  private static final LocalDateTime ANCHOR_DAY_60 = LocalDateTime.of(2026, 12, 17, 18, 0);
 
   public record SyntheticRow(
       String syntheticMerchantId,
@@ -36,155 +45,220 @@ public final class SyntheticMerchantTrainingGenerator {
     List<SyntheticRow> rows = new ArrayList<>(samplesPerClass * 4);
     int counter = 1;
 
-    // 1. HIGH_TICKET_RETENTION: large ticket sizes, high failure/cancel drag, slowing digital growth
-    for (int i = 0; i < samplesPerClass; i++) {
-      double avgTicket = clamp(3050 + rng.nextGaussian() * 1550, 1100, 9800);
-      double medianTicket = clamp(avgTicket * (0.72 + rng.nextGaussian() * 0.12), 750, avgTicket * 1.05);
-      double highTicketShare = clamp(0.42 + rng.nextGaussian() * 0.16, 0.12, 0.88);
-      int txCount = (int) clamp(38 + rng.nextGaussian() * 16, 15, 110);
-      double monthlyDigital = clamp(txCount * avgTicket * (0.78 + rng.nextGaussian() * 0.14), 70000, 420000);
-      double totalVol = monthlyDigital * (0.85 + rng.nextDouble() * 0.35);
-      double upiCountShare = clamp(0.56 + rng.nextGaussian() * 0.14, 0.22, 0.86);
-      double upiValueShare = clamp(upiCountShare * (0.78 + rng.nextGaussian() * 0.10), 0.18, 0.80);
-      double cardOtherShare = 1.0 - upiCountShare;
-      double upiVol = totalVol * upiValueShare;
-      double highTicketCount = Math.max(3, Math.round(txCount * highTicketShare));
-      double failedShare = clamp(0.105 + rng.nextGaussian() * 0.042, 0.02, 0.26);
-      double cancelledShare = clamp(0.062 + rng.nextGaussian() * 0.028, 0.01, 0.16);
-      double growthRate = clamp(-0.13 + rng.nextGaussian() * 0.13, -0.45, 0.18);
-      double settlementDelay = clamp(31.0 + rng.nextGaussian() * 11.5, 16.0, 68.0);
-      double pendingSettlement = clamp(monthlyDigital * (0.12 + rng.nextDouble() * 0.14), 4000, 72000);
-      double repeatFreq = clamp(0.26 + rng.nextGaussian() * 0.11, 0.05, 0.62);
-      double target30d = clamp(
-          monthlyDigital * (1.0 + growthRate * 0.45 - (failedShare + cancelledShare) * 0.65)
-              + rng.nextGaussian() * 9500,
-          45000, 450000);
+    String[] classes = {
+        "HIGH_TICKET_RETENTION",
+        "SETTLEMENT_RECONCILIATION_OPT",
+        "UPI_GROWTH_ENGAGEMENT",
+        "STABLE_HEALTHY_ACCEPTANCE"
+    };
 
-      boolean anomalous = (failedShare + cancelledShare) >= 0.12 || growthRate <= -0.08;
-      rows.add(new SyntheticRow(
-          String.format("SYNTH_M_%04d", counter++),
-          new double[] {
-              totalVol, monthlyDigital, upiVol, upiCountShare, upiValueShare, cardOtherShare,
-              avgTicket, medianTicket, highTicketCount, highTicketShare, failedShare,
-              cancelledShare, growthRate, settlementDelay, pendingSettlement, repeatFreq
-          },
-          "HIGH_TICKET_RETENTION",
-          anomalous,
-          target30d
-      ));
+    for (String archetype : classes) {
+      for (int i = 0; i < samplesPerClass; i++) {
+        String merchantId = String.format("SYNTH_M_%04d", counter++);
+        rows.add(simulateChronologicalMerchant(merchantId, archetype, rng));
+      }
     }
-
-    // 2. SETTLEMENT_RECONCILIATION_OPT: delayed payouts & unresolved settlement balances
-    for (int i = 0; i < samplesPerClass; i++) {
-      double avgTicket = clamp(1450 + rng.nextGaussian() * 680, 420, 3900);
-      double medianTicket = clamp(avgTicket * (0.78 + rng.nextGaussian() * 0.10), 280, avgTicket);
-      double highTicketShare = clamp(0.20 + rng.nextGaussian() * 0.10, 0.04, 0.52);
-      int txCount = (int) clamp(75 + rng.nextGaussian() * 25, 28, 180);
-      double monthlyDigital = clamp(txCount * avgTicket * (0.85 + rng.nextGaussian() * 0.14), 70000, 340000);
-      double totalVol = monthlyDigital * (0.90 + rng.nextDouble() * 0.30);
-      double upiCountShare = clamp(0.68 + rng.nextGaussian() * 0.11, 0.40, 0.90);
-      double upiValueShare = clamp(upiCountShare * (0.88 + rng.nextGaussian() * 0.08), 0.32, 0.88);
-      double cardOtherShare = 1.0 - upiCountShare;
-      double upiVol = totalVol * upiValueShare;
-      double highTicketCount = Math.round(txCount * highTicketShare);
-      double failedShare = clamp(0.048 + rng.nextGaussian() * 0.020, 0.01, 0.11);
-      double cancelledShare = clamp(0.028 + rng.nextGaussian() * 0.015, 0.005, 0.08);
-      double growthRate = clamp(0.03 + rng.nextGaussian() * 0.10, -0.22, 0.28);
-      double settlementDelay = clamp(54.0 + rng.nextGaussian() * 14.0, 32.0, 96.0);
-      double pendingSettlement = clamp(monthlyDigital * (0.28 + rng.nextDouble() * 0.18), 18000, 125000);
-      double repeatFreq = clamp(0.38 + rng.nextGaussian() * 0.12, 0.12, 0.72);
-      double target30d = clamp(
-          monthlyDigital * (1.0 + growthRate * 0.40 - (settlementDelay - 24.0) * 0.0012)
-              + rng.nextGaussian() * 8500,
-          45000, 380000);
-
-      boolean anomalous = settlementDelay >= 42.0 || pendingSettlement >= 32000;
-      rows.add(new SyntheticRow(
-          String.format("SYNTH_M_%04d", counter++),
-          new double[] {
-              totalVol, monthlyDigital, upiVol, upiCountShare, upiValueShare, cardOtherShare,
-              avgTicket, medianTicket, highTicketCount, highTicketShare, failedShare,
-              cancelledShare, growthRate, settlementDelay, pendingSettlement, repeatFreq
-          },
-          "SETTLEMENT_RECONCILIATION_OPT",
-          anomalous,
-          target30d
-      ));
-    }
-
-    // 3. UPI_GROWTH_ENGAGEMENT: moderate/high non-UPI share with opportunity to grow UPI acceptance
-    for (int i = 0; i < samplesPerClass; i++) {
-      double avgTicket = clamp(1280 + rng.nextGaussian() * 580, 320, 3200);
-      double medianTicket = clamp(avgTicket * (0.80 + rng.nextGaussian() * 0.10), 220, avgTicket);
-      double highTicketShare = clamp(0.19 + rng.nextGaussian() * 0.11, 0.03, 0.52);
-      int txCount = (int) clamp(72 + rng.nextGaussian() * 26, 24, 175);
-      double monthlyDigital = clamp(txCount * avgTicket * (0.86 + rng.nextGaussian() * 0.13), 50000, 290000);
-      double totalVol = monthlyDigital * (0.88 + rng.nextDouble() * 0.30);
-      double upiCountShare = clamp(0.47 + rng.nextGaussian() * 0.13, 0.18, 0.74);
-      double upiValueShare = clamp(upiCountShare * (0.86 + rng.nextGaussian() * 0.09), 0.14, 0.70);
-      double cardOtherShare = 1.0 - upiCountShare;
-      double upiVol = totalVol * upiValueShare;
-      double highTicketCount = Math.round(txCount * highTicketShare);
-      double failedShare = clamp(0.054 + rng.nextGaussian() * 0.025, 0.01, 0.14);
-      double cancelledShare = clamp(0.032 + rng.nextGaussian() * 0.018, 0.005, 0.10);
-      double growthRate = clamp(0.08 + rng.nextGaussian() * 0.10, -0.15, 0.35);
-      double settlementDelay = clamp(27.0 + rng.nextGaussian() * 8.5, 14.0, 48.0);
-      double pendingSettlement = clamp(monthlyDigital * (0.05 + rng.nextDouble() * 0.08), 1000, 36000);
-      double repeatFreq = clamp(0.32 + rng.nextGaussian() * 0.11, 0.08, 0.65);
-      double target30d = clamp(
-          monthlyDigital * (1.0 + growthRate * 0.55) + rng.nextGaussian() * 8000,
-          45000, 340000);
-
-      rows.add(new SyntheticRow(
-          String.format("SYNTH_M_%04d", counter++),
-          new double[] {
-              totalVol, monthlyDigital, upiVol, upiCountShare, upiValueShare, cardOtherShare,
-              avgTicket, medianTicket, highTicketCount, highTicketShare, failedShare,
-              cancelledShare, growthRate, settlementDelay, pendingSettlement, repeatFreq
-          },
-          "UPI_GROWTH_ENGAGEMENT",
-          false,
-          target30d
-      ));
-    }
-
-    // 4. STABLE_HEALTHY_ACCEPTANCE: high-frequency low/mid-ticket UPI (kirana / daily retail), low fail rate
-    for (int i = 0; i < samplesPerClass; i++) {
-      double avgTicket = clamp(310 + rng.nextGaussian() * 145, 75, 890);
-      double medianTicket = clamp(avgTicket * (0.82 + rng.nextGaussian() * 0.08), 55, avgTicket);
-      double highTicketShare = clamp(0.025 + rng.nextGaussian() * 0.022, 0.0, 0.11);
-      int txCount = (int) clamp(240 + rng.nextGaussian() * 75, 80, 520);
-      double monthlyDigital = clamp(txCount * avgTicket * (0.95 + rng.nextGaussian() * 0.10), 42000, 260000);
-      double totalVol = monthlyDigital * (0.92 + rng.nextDouble() * 0.28);
-      double upiCountShare = clamp(0.87 + rng.nextGaussian() * 0.055, 0.72, 0.98);
-      double upiValueShare = clamp(upiCountShare * (0.96 + rng.nextGaussian() * 0.03), 0.68, 0.98);
-      double cardOtherShare = 1.0 - upiCountShare;
-      double upiVol = totalVol * upiValueShare;
-      double highTicketCount = Math.round(txCount * highTicketShare);
-      double failedShare = clamp(0.018 + rng.nextGaussian() * 0.011, 0.002, 0.048);
-      double cancelledShare = clamp(0.012 + rng.nextGaussian() * 0.008, 0.001, 0.038);
-      double growthRate = clamp(0.08 + rng.nextGaussian() * 0.07, -0.05, 0.28);
-      double settlementDelay = clamp(21.0 + rng.nextGaussian() * 4.5, 10.0, 32.0);
-      double pendingSettlement = clamp(monthlyDigital * (0.025 + rng.nextDouble() * 0.035), 400, 12000);
-      double repeatFreq = clamp(0.58 + rng.nextGaussian() * 0.12, 0.28, 0.88);
-      double target30d = clamp(
-          monthlyDigital * (1.0 + growthRate * 0.50) + rng.nextGaussian() * 6500,
-          35000, 320000);
-
-      rows.add(new SyntheticRow(
-          String.format("SYNTH_M_%04d", counter++),
-          new double[] {
-              totalVol, monthlyDigital, upiVol, upiCountShare, upiValueShare, cardOtherShare,
-              avgTicket, medianTicket, highTicketCount, highTicketShare, failedShare,
-              cancelledShare, growthRate, settlementDelay, pendingSettlement, repeatFreq
-          },
-          "STABLE_HEALTHY_ACCEPTANCE",
-          false,
-          target30d
-      ));
-    }
-
     return rows;
+  }
+
+  private static SyntheticRow simulateChronologicalMerchant(
+      String merchantId,
+      String archetype,
+      Random rng) {
+
+    // Base merchant structural parameters with realistic overlap across classes
+    double baseDailyTx;
+    double meanTicket;
+    double ticketSigma;
+    double upiShare;
+    double baseFailProb;
+    double baseCancelProb;
+    double baseDelayHours;
+    double pendingFraction;
+    double drift30d;
+    int customerPool;
+    boolean behavioralAnomaly = false;
+
+    switch (archetype) {
+      case "HIGH_TICKET_RETENTION" -> {
+        meanTicket = clamp(2400 + rng.nextGaussian() * 1100, 950, 7500);
+        ticketSigma = 0.55;
+        baseDailyTx = clamp(1.4 + rng.nextGaussian() * 0.65, 0.5, 4.5);
+        upiShare = clamp(0.58 + rng.nextGaussian() * 0.14, 0.22, 0.88);
+        baseFailProb = clamp(0.085 + rng.nextGaussian() * 0.032, 0.025, 0.22);
+        baseCancelProb = clamp(0.055 + rng.nextGaussian() * 0.024, 0.01, 0.14);
+        baseDelayHours = clamp(26.0 + rng.nextGaussian() * 7.5, 12.0, 48.0);
+        pendingFraction = clamp(0.07 + rng.nextDouble() * 0.08, 0.01, 0.22);
+        drift30d = clamp(-0.14 + rng.nextGaussian() * 0.11, -0.45, 0.15);
+        customerPool = (int) clamp(26 + rng.nextGaussian() * 10, 10, 80);
+        // Inject true high-ticket checkout anomaly in ~70% of HIGH_TICKET_RETENTION merchants
+        if (rng.nextDouble() < 0.72) {
+          behavioralAnomaly = true;
+          baseFailProb = clamp(baseFailProb + 0.06, 0.08, 0.28);
+          drift30d = clamp(drift30d - 0.08, -0.50, 0.05);
+        }
+      }
+      case "SETTLEMENT_RECONCILIATION_OPT" -> {
+        meanTicket = clamp(1200 + rng.nextGaussian() * 580, 320, 3500);
+        ticketSigma = 0.45;
+        baseDailyTx = clamp(2.8 + rng.nextGaussian() * 1.1, 0.8, 7.0);
+        upiShare = clamp(0.68 + rng.nextGaussian() * 0.12, 0.32, 0.90);
+        baseFailProb = clamp(0.042 + rng.nextGaussian() * 0.020, 0.01, 0.11);
+        baseCancelProb = clamp(0.026 + rng.nextGaussian() * 0.014, 0.005, 0.08);
+        baseDelayHours = clamp(50.0 + rng.nextGaussian() * 13.0, 26.0, 96.0);
+        pendingFraction = clamp(0.24 + rng.nextDouble() * 0.16, 0.08, 0.55);
+        drift30d = clamp(0.02 + rng.nextGaussian() * 0.10, -0.25, 0.26);
+        customerPool = (int) clamp(45 + rng.nextGaussian() * 15, 16, 110);
+        if (rng.nextDouble() < 0.72) {
+          behavioralAnomaly = true;
+          baseDelayHours = clamp(baseDelayHours + 14.0, 42.0, 110.0);
+          pendingFraction = clamp(pendingFraction + 0.10, 0.20, 0.65);
+        }
+      }
+      case "UPI_GROWTH_ENGAGEMENT" -> {
+        meanTicket = clamp(1120 + rng.nextGaussian() * 480, 300, 2900);
+        ticketSigma = 0.45;
+        baseDailyTx = clamp(2.7 + rng.nextGaussian() * 1.0, 0.8, 6.5);
+        upiShare = clamp(0.42 + rng.nextGaussian() * 0.11, 0.16, 0.68);
+        baseFailProb = clamp(0.044 + rng.nextGaussian() * 0.020, 0.01, 0.11);
+        baseCancelProb = clamp(0.025 + rng.nextGaussian() * 0.014, 0.005, 0.08);
+        baseDelayHours = clamp(24.0 + rng.nextGaussian() * 5.5, 12.0, 40.0);
+        pendingFraction = clamp(0.04 + rng.nextDouble() * 0.05, 0.01, 0.14);
+        drift30d = clamp(0.08 + rng.nextGaussian() * 0.09, -0.15, 0.34);
+        customerPool = (int) clamp(42 + rng.nextGaussian() * 14, 15, 100);
+      }
+      default -> { // STABLE_HEALTHY_ACCEPTANCE
+        meanTicket = clamp(260 + rng.nextGaussian() * 130, 65, 850);
+        ticketSigma = 0.40;
+        baseDailyTx = clamp(7.2 + rng.nextGaussian() * 2.5, 2.0, 16.0);
+        upiShare = clamp(0.88 + rng.nextGaussian() * 0.055, 0.70, 0.98);
+        baseFailProb = clamp(0.015 + rng.nextGaussian() * 0.010, 0.002, 0.05);
+        baseCancelProb = clamp(0.010 + rng.nextGaussian() * 0.007, 0.001, 0.04);
+        baseDelayHours = clamp(20.0 + rng.nextGaussian() * 4.0, 10.0, 32.0);
+        pendingFraction = clamp(0.02 + rng.nextDouble() * 0.03, 0.0, 0.08);
+        drift30d = clamp(0.06 + rng.nextGaussian() * 0.07, -0.08, 0.25);
+        customerPool = (int) clamp(110 + rng.nextGaussian() * 35, 30, 260);
+      }
+    }
+
+    // Small boundary overlap & realistic stochastic operational noise (~5%)
+    String finalLabel = archetype;
+    if ("HIGH_TICKET_RETENTION".equals(archetype) && meanTicket < 1450 && baseFailProb < 0.06 && rng.nextDouble() < 0.45) {
+      finalLabel = "UPI_GROWTH_ENGAGEMENT";
+    } else if ("UPI_GROWTH_ENGAGEMENT".equals(archetype) && upiShare > 0.65 && meanTicket < 650) {
+      finalLabel = "STABLE_HEALTHY_ACCEPTANCE";
+    }
+
+    List<Transaction> histWindow = new ArrayList<>();
+    double futureSuccessVol = 0.0;
+
+    //Simulate Days 0..29 (History) and Days 30..59 (Future chronological target window)
+    double currentRegimeScale = 1.0;
+    double futureShocks = clamp(1.0 + drift30d * 0.65 + rng.nextGaussian() * 0.14, 0.42, 1.75);
+
+    for (int day = 0; day < 60; day++) {
+      boolean isFuture = day >= 30;
+      double weekFactor = day < 15 ? 1.0 : (isFuture ? futureShocks : (1.0 + drift30d));
+      // Mild weekend bump
+      double weekendBoost = (day % 7 >= 5) ? 1.12 : 0.96;
+      double expectedCount = Math.max(0.2, baseDailyTx * currentRegimeScale * weekFactor * weekendBoost);
+      int dailyCount = samplePoisson(rng, expectedCount);
+
+      for (int j = 0; j < dailyCount; j++) {
+        LocalDateTime txTime = ANCHOR_DAY_60.minusDays(59 - day)
+            .withHour(9 + rng.nextInt(13))
+            .withMinute(rng.nextInt(60));
+        double logNormalAmt = meanTicket * Math.exp(rng.nextGaussian() * ticketSigma - 0.5 * ticketSigma * ticketSigma);
+        double amtVal = Math.max(20.0, Math.round(logNormalAmt * 100.0) / 100.0);
+        BigDecimal amount = BigDecimal.valueOf(amtVal).setScale(2, RoundingMode.HALF_UP);
+
+        boolean isUpi = rng.nextDouble() < upiShare;
+        String method = isUpi ? "UPI" : "CARD";
+        String channel = isUpi ? "PAYTM_UPI_QR" : "CREDIT_CARD";
+
+        // High-ticket fail hazard
+        double failBoost = (amtVal > 2000.0 && "HIGH_TICKET_RETENTION".equals(archetype)) ? 0.04 : 0.0;
+        double u = rng.nextDouble();
+        String status;
+        String failureReason = null;
+        if (u < baseFailProb + failBoost) {
+          status = "FAILED";
+          failureReason = amtVal > 2000.0 ? "UPI_LIMIT_EXCEEDED" : "ISSUER_DECLINED";
+        } else if (u < baseFailProb + failBoost + baseCancelProb) {
+          status = "FAILED";
+          failureReason = "CUSTOMER_CANCELLED";
+        } else {
+          status = "SUCCESS";
+        }
+
+        if (!isFuture) {
+          String settleStatus = "NOT_APPLICABLE";
+          LocalDateTime settledAt = null;
+          if ("SUCCESS".equals(status)) {
+            boolean pending = (day >= 28 && rng.nextDouble() < Math.min(0.85, pendingFraction * 2.0))
+                || rng.nextDouble() < (pendingFraction * 0.45);
+            if (pending) {
+              settleStatus = "PENDING_SETTLEMENT";
+            } else {
+              settleStatus = "SETTLED";
+              long delayH = Math.max(6L, Math.round(baseDelayHours + rng.nextGaussian() * 6.0));
+              settledAt = txTime.plusHours(delayH);
+            }
+          }
+          String buyerAlias = "SynthCust-" + rng.nextInt(Math.max(5, customerPool));
+          histWindow.add(new Transaction(
+              merchantId,
+              merchantId + "-D" + day + "-" + j,
+              buyerAlias,
+              method,
+              channel,
+              amount,
+              BigDecimal.ZERO,
+              "SETTLED".equals(settleStatus) ? amount : BigDecimal.ZERO,
+              status,
+              failureReason,
+              settleStatus,
+              settledAt != null ? "SET-" + day : null,
+              txTime,
+              settledAt
+          ));
+        } else if ("SUCCESS".equals(status)) {
+          futureSuccessVol += amtVal;
+        }
+      }
+    }
+
+    // Guarantee minimum 6 history rows so synthetic merchants reflect active businesses
+    while (histWindow.size() < 6) {
+      LocalDateTime txTime = ANCHOR_DAY_60.minusDays(35 + rng.nextInt(20));
+      BigDecimal amt = BigDecimal.valueOf(Math.max(50.0, Math.round(meanTicket))).setScale(2, RoundingMode.HALF_UP);
+      histWindow.add(new Transaction(
+          merchantId, merchantId + "-PAD-" + histWindow.size(), "SynthCust-0",
+          "UPI", "PAYTM_UPI_QR", amt, BigDecimal.ZERO, amt,
+          "SUCCESS", null, "SETTLED", "SET-PAD", txTime, txTime.plusHours(Math.round(baseDelayHours))));
+    }
+
+    MerchantFeatures features = EXTRACTOR.extract(histWindow);
+    double safeTarget = Math.max(5000.0, Math.round(futureSuccessVol * 100.0) / 100.0);
+
+    return new SyntheticRow(
+        merchantId,
+        features.toVector(),
+        finalLabel,
+        behavioralAnomaly,
+        safeTarget
+    );
+  }
+
+  private static int samplePoisson(Random rng, double lambda) {
+    double L = Math.exp(-Math.min(lambda, 30.0));
+    int k = 0;
+    double p = 1.0;
+    do {
+      k++;
+      p *= rng.nextDouble();
+    } while (p > L);
+    return k - 1;
   }
 
   public static void writeCsv(Path outputPath, List<SyntheticRow> rows) throws IOException {

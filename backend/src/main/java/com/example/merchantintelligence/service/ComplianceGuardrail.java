@@ -15,7 +15,9 @@ public final class ComplianceGuardrail {
       "UPI_EMI",
       "WORKING_CAPITAL_CREDIT",
       "INSTANT_SETTLEMENT",
-      "NO_ACTION_EXEMPT"
+      "NO_ACTION_EXEMPT",
+      "NO_ACTION",
+      "INSUFFICIENT_DATA"
   );
 
   private static final List<Pattern> FORBIDDEN_PRESCRIPTIVE_PATTERNS = List.of(
@@ -25,7 +27,8 @@ public final class ComplianceGuardrail {
       Pattern.compile("split\\s+(?:the\\s+|a\\s+|large\\s+)?(?:bill|bills|payment|payments|transaction|transactions|invoice)"),
       Pattern.compile("break\\s+(?:payments?|bills?|transactions?)\\s+(?:under|below|into)\\s*(?:₹|rs\\.?|inr)?\\s*2,?000"),
       Pattern.compile("(?:ask|tell|encourage|push)\\s+(?:customers?|buyers?)\\s+to\\s+pay\\s+(?:in\\s+|with\\s+)?cash"),
-      Pattern.compile("discourage\\s+(?:digital|upi)\\s+payment")
+      Pattern.compile("discourage\\s+(?:digital|upi)\\s+payment"),
+      Pattern.compile("(?<!not\\s)guaranteed\\s+(?:revenue|profit|return|returns|savings|uplift|recovery)")
   );
 
   private ComplianceGuardrail() {

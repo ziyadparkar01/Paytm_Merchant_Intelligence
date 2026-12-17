@@ -157,29 +157,46 @@
       <section class="panel hidden" id="copilotMerchantOverview">
         <div class="panel-head">
           <div>
-            <small>A &middot; MERCHANT OVERVIEW</small>
-            <h3>Workspace Telemetry Summary</h3>
+            <small>STEP 3 &middot; MERCHANT HEALTH OVERVIEW</small>
+            <h3>Business Health, Payment Mix &amp; Settlement Summary</h3>
           </div>
           <span id="overviewHealthBadge" class="badge badge-neutral">LEDGER READY</span>
         </div>
         <div class="copilot-metrics" id="copilotOverviewGrid"></div>
+        <div id="copilotSelfHistoryBanner" class="summary-banner hidden" style="margin-bottom:0;"></div>
+      </section>
+
+      <section class="panel" id="copilotDataQualityCard">
+        <div class="panel-head">
+          <div>
+            <small>STEP 2B &middot; DATA QUALITY &amp; RELIABILITY CHECK</small>
+            <h3>Ledger Completeness &amp; Prediction Reliability</h3>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span id="dataQualityBadge" class="badge badge-neutral">DATA QUALITY: PENDING</span>
+            <span id="modelReliabilityBadge" class="badge badge-neutral">RELIABILITY: —</span>
+          </div>
+        </div>
+        <div id="copilotDataQualityBody">
+          <div class="muted">Upload merchant transactions to inspect missing timestamps, duplicates, settlement completeness, and reliability checks.</div>
+        </div>
       </section>
 
       <section class="panel" id="copilotAnalysisCard">
         <div class="panel-head">
           <div>
-            <small>B, C &amp; D &middot; MANDATORY JAVA ML CORE &amp; HUMAN APPROVAL</small>
-            <h3>AI Opportunity, Explanation &amp; Recommended Action</h3>
+            <small>STEP 4 &middot; BUSINESS INSIGHTS, EVIDENCE &amp; DECISION ENGINE</small>
+            <h3>Merchant Growth Insights &amp; Recommended Action</h3>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <span id="copilotAiBadge" class="badge badge-neutral">AI MODEL: —</span>
-            <button id="runCopilotBtn" class="btn-primary-sm" type="button">Run AI Analysis</button>
+            <span id="copilotAiBadge" class="badge badge-neutral">ENGINE: —</span>
+            <button id="runCopilotBtn" class="btn-primary-sm" type="button">Analyze Business &amp; Recommend</button>
           </div>
         </div>
         <div id="copilotStatusMsg" class="muted" style="margin-bottom:12px;"></div>
         <div id="copilotResultBody">
           <div class="copilot-placeholder">
-            Grant DPDP consent, upload merchant transactions, and run AI Analysis to compute ML segmentation, anomaly score, 30-day trend forecast, observed vs hypothesized explanation, and a single compliant action for your approval.
+            Grant DPDP consent, upload merchant transactions, and run business analysis to inspect evidence-backed insights, data quality, alternative comparisons, and a compliant action for approval.
           </div>
         </div>
       </section>
@@ -187,8 +204,8 @@
       <section class="panel hidden" id="copilotOutcomeCard">
         <div class="panel-head">
           <div>
-            <small>E &middot; IMPACT TRACKING (PROJECTED VS ACTUAL)</small>
-            <h3>Decision &amp; Outcome Audit Log</h3>
+            <small>STEP 5 &middot; DECISION AUDIT TRAIL &amp; OUTCOME</small>
+            <h3>Decision Lifecycle &amp; Outcome Audit Log</h3>
           </div>
           <span id="copilotOutcomeBadge" class="badge badge-success">APPROVED</span>
         </div>
@@ -198,7 +215,7 @@
       <section class="panel" id="copilotTransparencyCard">
         <div class="panel-head">
           <div>
-            <small>F &middot; AI TRANSPARENCY &amp; MODEL GOVERNANCE</small>
+            <small>TECHNICAL GOVERNANCE &middot; TRIBUO ML TRANSPARENCY</small>
             <h3>Tribuo ML Model Provenance &amp; Evaluation</h3>
           </div>
           <span id="modelTransparencyBadge" class="badge badge-neutral">CHECKING MODEL...</span>

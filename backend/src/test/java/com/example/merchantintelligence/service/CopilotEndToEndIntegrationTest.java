@@ -166,8 +166,8 @@ class CopilotEndToEndIntegrationTest {
     mockMvc.perform(get("/api/copilot/model-info").header("Authorization", demoAuth))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.ready").value(true))
-        .andExpect(jsonPath("$.manifest.datasetOrigin").value("SYNTHETIC_GENERATOR_V1"))
-        .andExpect(jsonPath("$.manifest.testSampleCount").value(96));
+        .andExpect(jsonPath("$.manifest.datasetOrigin").value("SYNTHETIC_CHRONO_LEDGER_V2"))
+        .andExpect(jsonPath("$.manifest.testSampleCount").value(128));
 
     // 8. Approve -> upload post-approval batch -> Simulated Activation measures actual impact cleanly
     mockMvc.perform(post("/api/copilot/recommendations/" + recId + "/approve").header("Authorization", demoAuth))

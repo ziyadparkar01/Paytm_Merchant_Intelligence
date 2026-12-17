@@ -1,16 +1,23 @@
 package com.example.merchantintelligence.dto;
 
+import com.example.merchantintelligence.dto.MerchantIntelligencePayload.DataQualityReport;
+import com.example.merchantintelligence.dto.MerchantIntelligencePayload.HistoricalSelfComparison;
+import com.example.merchantintelligence.dto.MerchantIntelligencePayload.LifecycleTransition;
+import com.example.merchantintelligence.dto.MerchantIntelligencePayload.RecommendationComparison;
+import com.example.merchantintelligence.dto.MerchantIntelligencePayload.StructuredEvidence;
 import com.example.merchantintelligence.model.CopilotRecommendation;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
 /**
- * API payload representing an ML-detected merchant growth opportunity, observed-vs-hypothesized
- * explanation, single compliant recommended action, AI transparency metadata, and projected vs actual outcome.
+ * API payload representing an ML-detected merchant growth opportunity, 6-part structured
+ * evidence, eligibility & multi-option comparison, AI transparency metadata, and immutable
+ * timestamped lifecycle history.
  */
 public record CopilotRecommendationResponse(
     Long id,
@@ -50,8 +57,30 @@ public record CopilotRecommendationResponse(
     Map<String, Double> topFeatures,
     String modelVersion,
     LocalDateTime analyzedAt,
-    String simulationNotice
+    String simulationNotice,
+    String recommendationCategory,
+    String reliabilityStatus,
+    String dataQualityStatus,
+    String eligibilityRequirements,
+    String possibleTradeOffs,
+    DataQualityReport dataQuality,
+    HistoricalSelfComparison historicalComparison,
+    StructuredEvidence structuredEvidence,
+    RecommendationComparison comparison,
+    LocalDateTime approvedAt,
+    LocalDateTime rejectedAt,
+    LocalDateTime activatedAt,
+    LocalDateTime completedAt,
+    String lastActionBy,
+    List<LifecycleTransition> transitionHistory
 ) {
+
+  public record EvidenceSnapshot(
+      DataQualityReport dataQuality,
+      HistoricalSelfComparison historicalComparison,
+      StructuredEvidence structuredEvidence
+  ) {
+  }
 
   public static final String MDR_SCENARIO_NOTE =
       "Projected MDR impact reflects an announced policy scenario (@0.30% on UPI > ₹2,000 for merchants > ₹1,00,000/month; modeled estimate, not guaranteed).";
@@ -59,9 +88,26 @@ public record CopilotRecommendationResponse(
   public static final String PROTOTYPE_SIMULATION_NOTICE =
       "Approving or activating an action records your decision in the database and simulates enablement in this prototype; no live Paytm MID API is called.";
 
-  private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
+  private static final ObjectMapper JSON_MAPPER = new ObjectMapper()
+      .findAndRegisterModules()
+      .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
   public static CopilotRecommendationResponse from(CopilotRecommendation entity) {
+    EvidenceSnapshot snap = parseObject(entity.getStructuredEvidenceJson(), EvidenceSnapshot.class);
+    RecommendationComparison comparison = parseObject(
+        entity.getComparisonAlternativesJson(), RecommendationComparison.class);
+    List<LifecycleTransition> history = parseTransitions(entity.getTransitionHistoryJson());
+
+    String resolvedCategory = entity.getRecommendationCategory() != null
+        ? entity.getRecommendationCategory()
+        : (entity.getOpportunityType() != null ? entity.getOpportunityType() : entity.getRecommendedAction());
+    String resolvedReliability = entity.getReliabilityStatus() != null
+        ? entity.getReliabilityStatus()
+        : "VALID";
+    String resolvedQuality = entity.getDataQualityStatus() != null
+        ? entity.getDataQualityStatus()
+        : "GOOD";
+
     return new CopilotRecommendationResponse(
         entity.getId(),
         entity.getMerchantId(),
@@ -100,8 +146,45 @@ public record CopilotRecommendationResponse(
         parseDoubleMap(entity.getTopFeaturesJson()),
         entity.getModelVersion() != null ? entity.getModelVersion() : "1.0.0",
         entity.getAnalyzedAt() != null ? entity.getAnalyzedAt() : entity.getCreatedAt(),
-        PROTOTYPE_SIMULATION_NOTICE
+        PROTOTYPE_SIMULATION_NOTICE,
+        resolvedCategory,
+        resolvedReliability,
+        resolvedQuality,
+        entity.getEligibilityRequirements(),
+        entity.getPossibleTradeOffs(),
+        snap != null ? snap.dataQuality() : null,
+        snap != null ? snap.historicalComparison() : null,
+        snap != null ? snap.structuredEvidence() : null,
+        comparison,
+        entity.getApprovedAt(),
+        entity.getRejectedAt(),
+        entity.getActivatedAt(),
+        entity.getCompletedAt(),
+        entity.getLastActionBy(),
+        history
     );
+  }
+
+  private static <T> T parseObject(String json, Class<T> cls) {
+    if (json == null || json.isBlank()) {
+      return null;
+    }
+    try {
+      return JSON_MAPPER.readValue(json, cls);
+    } catch (Exception ex) {
+      return null;
+    }
+  }
+
+  private static List<LifecycleTransition> parseTransitions(String json) {
+    if (json == null || json.isBlank()) {
+      return List.of();
+    }
+    try {
+      return JSON_MAPPER.readValue(json, new TypeReference<>() {});
+    } catch (Exception ex) {
+      return List.of();
+    }
   }
 
   private static List<String> parseStringList(String json) {

@@ -76,6 +76,13 @@ public class CopilotController {
     return copilotService.activateRecommendation(principal.subject(), id);
   }
 
+  @PostMapping("/recommendations/{id}/complete")
+  public CopilotRecommendationResponse complete(
+      @AuthenticationPrincipal AuthenticatedMerchant principal,
+      @PathVariable Long id) {
+    return copilotService.completeRecommendation(principal.subject(), id);
+  }
+
   @PostMapping("/recommendations/{id}/reject")
   public CopilotRecommendationResponse reject(
       @AuthenticationPrincipal AuthenticatedMerchant principal,

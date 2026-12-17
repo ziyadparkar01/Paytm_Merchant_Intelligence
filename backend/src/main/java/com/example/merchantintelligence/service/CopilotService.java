@@ -1,7 +1,11 @@
 package com.example.merchantintelligence.service;
 
 import com.example.merchantintelligence.dto.CopilotRecommendationResponse;
+import com.example.merchantintelligence.dto.CopilotRecommendationResponse.EvidenceSnapshot;
 import com.example.merchantintelligence.dto.CopilotStatusResponse;
+import com.example.merchantintelligence.dto.MerchantIntelligencePayload.DataQualityReport;
+import com.example.merchantintelligence.dto.MerchantIntelligencePayload.HistoricalSelfComparison;
+import com.example.merchantintelligence.dto.MerchantIntelligencePayload.LifecycleTransition;
 import com.example.merchantintelligence.exception.AiCoreUnavailableException;
 import com.example.merchantintelligence.ml.MerchantFeatureExtractor;
 import com.example.merchantintelligence.ml.MerchantFeatures;
@@ -14,7 +18,10 @@ import com.example.merchantintelligence.model.Transaction;
 import com.example.merchantintelligence.repository.CopilotRecommendationRepository;
 import com.example.merchantintelligence.repository.MerchantUserRepository;
 import com.example.merchantintelligence.repository.TransactionRepository;
+import com.example.merchantintelligence.service.MerchantIntelligenceEngine.IntelligenceBundle;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -26,6 +33,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
@@ -49,6 +57,7 @@ public class CopilotService {
   private final MerchantFeatureExtractor featureExtractor;
   private final MlModelRegistry mlModelRegistry;
   private final ObjectMapper objectMapper;
+  private final MerchantIntelligenceEngine intelligenceEngine;
 
   public CopilotService(
       TransactionRepository txRepo,
@@ -58,33 +67,70 @@ public class CopilotService {
       MerchantFeatureExtractor featureExtractor,
       MlModelRegistry mlModelRegistry,
       ObjectMapper objectMapper) {
+    this(txRepo, userRepo, recRepo, consentService, featureExtractor,
+        mlModelRegistry, objectMapper, new MerchantIntelligenceEngine());
+  }
+
+  @Autowired
+  public CopilotService(
+      TransactionRepository txRepo,
+      MerchantUserRepository userRepo,
+      CopilotRecommendationRepository recRepo,
+      ConsentService consentService,
+      MerchantFeatureExtractor featureExtractor,
+      MlModelRegistry mlModelRegistry,
+      ObjectMapper objectMapper,
+      MerchantIntelligenceEngine intelligenceEngine) {
     this.txRepo = txRepo;
     this.userRepo = userRepo;
     this.recRepo = recRepo;
     this.consentService = consentService;
     this.featureExtractor = featureExtractor;
     this.mlModelRegistry = mlModelRegistry;
-    this.objectMapper = objectMapper;
+    this.objectMapper = (objectMapper != null ? objectMapper : new ObjectMapper())
+        .copy()
+        .findAndRegisterModules()
+        .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    this.intelligenceEngine = intelligenceEngine != null ? intelligenceEngine : new MerchantIntelligenceEngine();
   }
 
   public CopilotStatusResponse getStatus(String ownerSub) {
     MerchantUser user = loadUser(ownerSub);
     String mid = user.getActiveMerchantId();
     List<Transaction> all = txRepo.findByMerchantIdOrderByTransactionTimeDesc(mid);
-    long merchantReceipts = all.stream().filter(t -> !isConsumerOutgoing(t)).count();
+    List<Transaction> collections = all.stream().filter(t -> !isConsumerOutgoing(t)).toList();
     boolean ready = mlModelRegistry.isReady();
     ModelManifest manifest = mlModelRegistry.getManifest().orElse(null);
+
+    DataQualityReport dataQuality = null;
+    HistoricalSelfComparison historicalComparison = null;
+    if (!collections.isEmpty()) {
+      MerchantFeatures features = featureExtractor.extract(collections);
+      boolean cashEvidence = hasCashEvidence(collections);
+      MlPrediction previewPred = null;
+      if (ready) {
+        try {
+          previewPred = mlModelRegistry.predict(features);
+        } catch (Exception ignored) {
+          previewPred = null;
+        }
+      }
+      dataQuality = intelligenceEngine.assessDataQuality(features, previewPred, cashEvidence);
+      historicalComparison = intelligenceEngine.computeHistoricalComparison(features);
+    }
 
     return new CopilotStatusResponse(
         consentService.hasActiveConsent(ownerSub),
         ready,
         manifest != null ? manifest.modelName() : "NONE",
         all.size(),
-        merchantReceipts,
+        collections.size(),
         mlModelRegistry.getStatus().name(),
         manifest != null ? manifest.modelVersion() : "NONE",
         manifest != null ? manifest.datasetOrigin() : "NONE",
-        mlModelRegistry.getLastError()
+        mlModelRegistry.getLastError(),
+        dataQuality,
+        historicalComparison
     );
   }
 
@@ -133,11 +179,23 @@ public class CopilotService {
     MerchantFeatures features = featureExtractor.extract(collections);
     MlPrediction prediction = mlModelRegistry.predict(features);
     LedgerMetrics ledger = computeLedgerMetrics(collections);
+    boolean cashEvidence = hasCashEvidence(collections);
 
-    List<String> observedFacts = buildObservedFacts(features, ledger, prediction);
-    List<String> possibleExplanations = buildPossibleExplanations(features, ledger, prediction);
+    IntelligenceBundle bundle = intelligenceEngine.analyze(
+        features,
+        prediction,
+        ledger.eligibleAbove1L(),
+        ledger.monthlyUpiVolume(),
+        ledger.largeUpiCount(),
+        ledger.largeUpiVolume(),
+        ledger.atRiskCount(),
+        ledger.atRiskVolume(),
+        ledger.projectedMdrCost(),
+        cashEvidence
+    );
 
-    RecommendationPlan plan = buildCompliantPlan(features, ledger, prediction);
+    var plan = bundle.selected();
+    var structured = bundle.structuredEvidence();
 
     ComplianceGuardrail.assertCompliant(
         plan.recommendedAction(),
@@ -148,6 +206,17 @@ public class CopilotService {
     );
 
     LocalDateTime now = LocalDateTime.now();
+    String actorLabel = resolveActor(user, ownerSub);
+    List<LifecycleTransition> initialHistory = List.of(
+        new LifecycleTransition(
+            null,
+            CopilotRecommendation.STATUS_PENDING,
+            now,
+            actorLabel,
+            "Generated by Tribuo v" + prediction.modelVersion() + " + Phase 2 Decision Engine (" + plan.recommendationCategory() + ")"
+        )
+    );
+
     CopilotRecommendation entity = new CopilotRecommendation(
         mid,
         ownerSub,
@@ -161,7 +230,7 @@ public class CopilotService {
         plan.riskLevel(),
         plan.whySummary(),
         plan.recommendedAction(),
-        plan.actionTitle(),
+        truncate(plan.actionTitle(), 180),
         plan.actionRationale(),
         plan.benefitSummary(),
         plan.projectedRetainedMonthlyInr(),
@@ -179,11 +248,23 @@ public class CopilotService {
         safeMoney(prediction.projected30dVolumeInr()),
         safeMoney(prediction.forecastLowerInr()),
         safeMoney(prediction.forecastUpperInr()),
-        toJson(observedFacts),
-        toJson(possibleExplanations),
+        toJson(structured.observedFacts()),
+        toJson(structured.possibleExplanations()),
         toJson(prediction.topZScoreDrivers()),
         truncate(prediction.modelVersion(), 32),
         now
+    );
+
+    entity.enrichPhase2Decision(
+        truncate(plan.recommendationCategory(), 64),
+        truncate(bundle.dataQuality().modelReliability(), 32),
+        truncate(bundle.dataQuality().dataQualityStatus(), 32),
+        plan.eligibilityRequirements(),
+        plan.possibleTradeOffs(),
+        toJson(new EvidenceSnapshot(bundle.dataQuality(), bundle.historicalComparison(), structured)),
+        toJson(bundle.comparison()),
+        actorLabel,
+        toJson(initialHistory)
     );
 
     return CopilotRecommendationResponse.from(recRepo.save(entity));
@@ -191,226 +272,188 @@ public class CopilotService {
 
   public CopilotRecommendationResponse approveRecommendation(String ownerSub, Long recommendationId) {
     consentService.requireActiveConsent(ownerSub);
+    MerchantUser user = loadUser(ownerSub);
     CopilotRecommendation rec = recRepo.findByIdAndOwnerSub(recommendationId, ownerSub)
         .orElseThrow(() -> new AccessDeniedException(
             "Recommendation not found or not owned by signed-in merchant."));
 
     if (!CopilotRecommendation.STATUS_PENDING.equals(rec.getStatus())) {
-      throw new IllegalStateException("Recommendation already finalized as " + rec.getStatus() + ".");
+      throw new IllegalStateException("Invalid lifecycle transition: expected PENDING_APPROVAL, current status is " + rec.getStatus() + ".");
     }
 
+    LocalDateTime now = LocalDateTime.now();
+    String actor = resolveActor(user, ownerSub);
     String outcome = buildApprovedOutcome(rec);
-    rec.approve(outcome, LocalDateTime.now());
+    String historyJson = appendTransition(
+        rec, CopilotRecommendation.STATUS_PENDING, CopilotRecommendation.STATUS_APPROVED, now, actor,
+        "Merchant approved recommended action.");
+    rec.approve(outcome, now, actor, historyJson);
     return CopilotRecommendationResponse.from(recRepo.save(rec));
   }
 
   public CopilotRecommendationResponse activateRecommendation(String ownerSub, Long recommendationId) {
     consentService.requireActiveConsent(ownerSub);
+    MerchantUser user = loadUser(ownerSub);
     CopilotRecommendation rec = recRepo.findByIdAndOwnerSub(recommendationId, ownerSub)
         .orElseThrow(() -> new AccessDeniedException(
             "Recommendation not found or not owned by signed-in merchant."));
 
     if (!CopilotRecommendation.STATUS_APPROVED.equals(rec.getStatus())) {
-      throw new IllegalStateException("Recommendation must be APPROVED before simulated activation (current: " + rec.getStatus() + ").");
+      throw new IllegalStateException("Invalid lifecycle transition: recommendation must be APPROVED before activation (current: " + rec.getStatus() + ").");
     }
 
-    // Check whether new post-decision ledger batches exist to report measured actual delta
-    LocalDateTime cutoff = rec.getDecidedAt() != null ? rec.getDecidedAt() : rec.getCreatedAt();
-    List<Transaction> postDecisionSuccess = txRepo.findByMerchantIdOrderByTransactionTimeDesc(rec.getMerchantId()).stream()
-        .filter(t -> !isConsumerOutgoing(t))
-        .filter(t -> "SUCCESS".equalsIgnoreCase(t.getStatus()))
-        .filter(t -> t.getTransactionTime() != null && t.getTransactionTime().isAfter(cutoff))
-        .toList();
+    LocalDateTime now = LocalDateTime.now();
+    String actor = resolveActor(user, ownerSub);
+    List<Transaction> postDecisionSuccess = findPostDecisionSuccessfulCollections(rec);
 
     if (postDecisionSuccess.isEmpty()) {
+      String historyJson = appendTransition(
+          rec, CopilotRecommendation.STATUS_APPROVED, CopilotRecommendation.STATUS_ACTIVATED, now, actor,
+          "Simulated activation recorded; awaiting post-approval transaction batch.");
       rec.activateSimulated(
           "Simulated Activation (Prototype): " + rec.getActionTitle()
               + " recorded as ACTIVATED in workspace " + rec.getMerchantId()
               + ". Projected impact: ₹" + rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP)
-              + "/mo (model estimate). Actual measured impact: awaiting new post-approval transaction upload.");
+              + "/mo (model estimate). Actual measured impact: awaiting new post-approval transaction upload.",
+          now,
+          actor,
+          historyJson
+      );
     } else {
-      BigDecimal measured = postDecisionSuccess.stream()
-          .map(Transaction::getAmount)
-          .reduce(BigDecimal.ZERO, BigDecimal::add)
-          .setScale(2, RoundingMode.HALF_UP);
+      BigDecimal measured = sumAmounts(postDecisionSuccess);
+      String historyStep1 = appendTransitionJson(
+          rec.getTransitionHistoryJson(), rec, CopilotRecommendation.STATUS_APPROVED, CopilotRecommendation.STATUS_ACTIVATED, now, actor,
+          "Simulated activation triggered with post-approval transactions available.");
+      String historyStep2 = appendTransitionJson(
+          historyStep1, rec, CopilotRecommendation.STATUS_ACTIVATED, CopilotRecommendation.STATUS_COMPLETED, now, actor,
+          "Measured ₹" + measured + " across " + postDecisionSuccess.size() + " post-approval transaction(s).");
       rec.completeWithMeasuredImpact(
           measured,
           "Simulated Activation Completed: observed ₹" + measured
               + " across " + postDecisionSuccess.size()
               + " newly ingested successful transactions after approval (vs projected ₹"
-              + rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP) + "/mo).");
+              + rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP) + "/mo).",
+          now,
+          actor,
+          historyStep2
+      );
     }
 
+    return CopilotRecommendationResponse.from(recRepo.save(rec));
+  }
+
+  public CopilotRecommendationResponse completeRecommendation(String ownerSub, Long recommendationId) {
+    consentService.requireActiveConsent(ownerSub);
+    MerchantUser user = loadUser(ownerSub);
+    CopilotRecommendation rec = recRepo.findByIdAndOwnerSub(recommendationId, ownerSub)
+        .orElseThrow(() -> new AccessDeniedException(
+            "Recommendation not found or not owned by signed-in merchant."));
+
+    if (!CopilotRecommendation.STATUS_ACTIVATED.equals(rec.getStatus())) {
+      throw new IllegalStateException("Invalid lifecycle transition: recommendation must be ACTIVATED before completion (current: " + rec.getStatus() + ").");
+    }
+
+    LocalDateTime now = LocalDateTime.now();
+    String actor = resolveActor(user, ownerSub);
+    List<Transaction> postDecisionSuccess = findPostDecisionSuccessfulCollections(rec);
+    BigDecimal measured = postDecisionSuccess.isEmpty()
+        ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+        : sumAmounts(postDecisionSuccess);
+    String summary = postDecisionSuccess.isEmpty()
+        ? "Completed by merchant: no post-approval transaction batch uploaded yet (measured impact ₹0.00 recorded)."
+        : "Lifecycle Completed: measured ₹" + measured + " across " + postDecisionSuccess.size()
+            + " post-approval successful transactions (vs projected ₹"
+            + rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP) + "/mo).";
+    String historyJson = appendTransition(
+        rec, CopilotRecommendation.STATUS_ACTIVATED, CopilotRecommendation.STATUS_COMPLETED, now, actor, summary);
+    rec.completeWithMeasuredImpact(measured, summary, now, actor, historyJson);
     return CopilotRecommendationResponse.from(recRepo.save(rec));
   }
 
   public CopilotRecommendationResponse rejectRecommendation(String ownerSub, Long recommendationId) {
     consentService.requireActiveConsent(ownerSub);
+    MerchantUser user = loadUser(ownerSub);
     CopilotRecommendation rec = recRepo.findByIdAndOwnerSub(recommendationId, ownerSub)
         .orElseThrow(() -> new AccessDeniedException(
             "Recommendation not found or not owned by signed-in merchant."));
 
     if (!CopilotRecommendation.STATUS_PENDING.equals(rec.getStatus())) {
-      throw new IllegalStateException("Recommendation already finalized as " + rec.getStatus() + ".");
+      throw new IllegalStateException("Invalid lifecycle transition: cannot reject recommendation in status " + rec.getStatus() + ".");
     }
 
-    rec.reject("Declined by merchant. No Paytm product or simulated workflow was activated.", LocalDateTime.now());
+    LocalDateTime now = LocalDateTime.now();
+    String actor = resolveActor(user, ownerSub);
+    String historyJson = appendTransition(
+        rec, CopilotRecommendation.STATUS_PENDING, CopilotRecommendation.STATUS_REJECTED, now, actor,
+        "Merchant declined recommendation; zero workflow activated.");
+    rec.reject("Declined by merchant. No Paytm product or simulated workflow was activated.", now, actor, historyJson);
     return CopilotRecommendationResponse.from(recRepo.save(rec));
   }
 
-  private List<String> buildObservedFacts(
-      MerchantFeatures f,
-      LedgerMetrics ledger,
-      MlPrediction p) {
-    List<String> facts = new ArrayList<>();
-    facts.add(String.format(Locale.ROOT,
-        "Observed %d merchant collection transactions across %d day(s); total successful volume ₹%.0f (estimated 30d digital run-rate ₹%.0f).",
-        f.transactionCount(), f.observedDays(), f.totalVolumeInr(), f.monthlyDigitalVolumeInr()));
-    facts.add(String.format(Locale.ROOT,
-        "UPI represents %.1f%% of transactions (%.1f%% of volume, ₹%.0f), while Card/Wallet/NetBanking accounts for %.1f%%.",
-        f.upiCountShare() * 100.0, f.upiValueShare() * 100.0, f.upiVolumeInr(), f.cardOtherShare() * 100.0));
-    facts.add(String.format(Locale.ROOT,
-        "Average ticket is ₹%.0f (median ₹%.0f); %d orders (%.1f%%) exceed ₹2,000, with %d failed high-ticket attempts (%.1f%% high-ticket failure rate).",
-        f.avgTicketInr(), f.medianTicketInr(), Math.round(f.highTicketOver2kCount()),
-        f.highTicketOver2kShare() * 100.0, f.highTicketFailedCount(), f.highTicketFailureRate() * 100.0));
-    facts.add(String.format(Locale.ROOT,
-        "Overall gateway failure rate is %.1f%%, customer-cancelled/abandoned rate is %.1f%%, recent period trend delta is %+.1f%%, and pending settlement is ₹%.0f (avg %.1fh settlement).",
-        f.failedShare() * 100.0, f.cancelledAbandonedShare() * 100.0,
-        f.recentGrowthRate() * 100.0, f.pendingSettlementInr(), f.avgSettlementDelayHours()));
-    if (ledger.eligibleAbove1L()) {
-      facts.add(String.format(Locale.ROOT,
-          "Estimated monthly UPI volume ₹%.0f exceeds ₹1,00,000; under the announced 0.30%% MDR policy scenario, modeled >₹2,000 UPI fee exposure is ₹%.2f/mo.",
-          ledger.monthlyUpiVolume().doubleValue(), ledger.projectedMdrCost().doubleValue()));
-    } else {
-      facts.add(String.format(Locale.ROOT,
-          "Estimated monthly UPI volume ₹%.0f is below the ₹1,00,000 threshold (modeled >₹2,000 MDR exposure is ₹0.00).",
-          ledger.monthlyUpiVolume().doubleValue()));
-    }
-    facts.add(String.format(Locale.ROOT,
-        "Tribuo ML Ensemble assigned segment '%s' and opportunity '%s' (confidence %.1f%%, One-Class SVM anomaly=%s).",
-        p.merchantSegment(), p.opportunityType(), p.opportunityConfidence() * 100.0, p.anomalous()));
-    return facts;
+  private List<Transaction> findPostDecisionSuccessfulCollections(CopilotRecommendation rec) {
+    LocalDateTime cutoff = rec.getApprovedAt() != null
+        ? rec.getApprovedAt()
+        : (rec.getDecidedAt() != null ? rec.getDecidedAt() : rec.getCreatedAt());
+    return txRepo.findByMerchantIdOrderByTransactionTimeDesc(rec.getMerchantId()).stream()
+        .filter(t -> !isConsumerOutgoing(t))
+        .filter(t -> "SUCCESS".equalsIgnoreCase(t.getStatus()))
+        .filter(t -> t.getTransactionTime() != null && t.getTransactionTime().isAfter(cutoff))
+        .toList();
   }
 
-  private List<String> buildPossibleExplanations(
-      MerchantFeatures f,
-      LedgerMetrics ledger,
-      MlPrediction p) {
-    List<String> possible = new ArrayList<>();
-    String topDriverSummary = p.topZScoreDrivers().entrySet().stream()
-        .limit(3)
-        .map(e -> e.getKey() + String.format(Locale.ROOT, " (z=%+.2f)", e.getValue()))
-        .collect(Collectors.joining(", "));
-    possible.add("Top statistical z-score deviations driving the ML classification vs synthetic baseline: " + topDriverSummary + ".");
-
-    if ("HIGH_TICKET_RETENTION".equals(p.opportunityType()) || f.highTicketFailureRate() > 0.08) {
-      possible.add("Possible explanation: Elevated failure or abandonment on orders >₹2,000 may indicate UPI per-txn limit friction, bank auth drops, or buyer cash fallback; checkout funnel telemetry would confirm root cause.");
-    }
-    if ("SETTLEMENT_RECONCILIATION_OPT".equals(p.opportunityType()) || f.pendingSettlementInr() > 15000.0 || f.avgSettlementDelayHours() > 36.0) {
-      possible.add("Possible explanation: Extended settlement lag (~" + Math.round(f.avgSettlementDelayHours())
-          + "h) and ₹" + Math.round(f.pendingSettlementInr())
-          + " pending payout may constrain supplier restocking liquidity.");
-    }
-    if ("UPI_GROWTH_ENGAGEMENT".equals(p.opportunityType()) || f.cardOtherShare() > 0.35) {
-      possible.add("Possible explanation: High reliance on non-UPI rails (" + String.format(Locale.ROOT, "%.1f%%", f.cardOtherShare() * 100.0)
-          + ") may incur higher MDR cost if buyers lack a prominent zero-fee UPI or EMI option at checkout.");
-    }
-    if ("STABLE_HEALTHY_ACCEPTANCE".equals(p.opportunityType()) && !p.anomalous()) {
-      possible.add("Possible explanation: High repeat customer rate (" + String.format(Locale.ROOT, "%.1f%%", f.repeatCustomerFrequency() * 100.0)
-          + ") and low failure rate (" + String.format(Locale.ROOT, "%.1f%%", f.failedShare() * 100.0)
-          + ") align with healthy everyday digital acceptance requiring no urgent product change.");
-    }
-    possible.add(String.format(Locale.ROOT,
-        "Model trend forecast (estimate, not guaranteed): ₹%.0f next 30 days (80%% uncertainty band: ₹%.0f – ₹%.0f).",
-        p.projected30dVolumeInr(), p.forecastLowerInr(), p.forecastUpperInr()));
-    return possible;
+  private BigDecimal sumAmounts(List<Transaction> txs) {
+    return txs.stream()
+        .map(Transaction::getAmount)
+        .reduce(BigDecimal.ZERO, BigDecimal::add)
+        .setScale(2, RoundingMode.HALF_UP);
   }
 
-  private RecommendationPlan buildCompliantPlan(
-      MerchantFeatures f,
-      LedgerMetrics ledger,
-      MlPrediction p) {
-    String riskLevel;
-    if ("HIGH_TICKET_RETENTION".equals(p.opportunityType()) && (p.anomalous() || ledger.eligibleAbove1L())) {
-      riskLevel = "HIGH";
-    } else if (p.anomalous()
-        || "SETTLEMENT_RECONCILIATION_OPT".equals(p.opportunityType())
-        || "UPI_GROWTH_ENGAGEMENT".equals(p.opportunityType())) {
-      riskLevel = "MEDIUM";
-    } else {
-      riskLevel = "LOW";
+  private boolean hasCashEvidence(List<Transaction> collections) {
+    return collections.stream().anyMatch(t -> {
+      String m = t.getPaymentMethod() != null ? t.getPaymentMethod().toUpperCase(Locale.ROOT) : "";
+      String c = t.getPaymentChannel() != null ? t.getPaymentChannel().toUpperCase(Locale.ROOT) : "";
+      return m.contains("CASH") || c.contains("CASH");
+    });
+  }
+
+  private String resolveActor(MerchantUser user, String ownerSub) {
+    if (user != null && user.getEmail() != null && !user.getEmail().isBlank()) {
+      return user.getEmail().trim();
     }
+    return ownerSub;
+  }
 
-    String whySummary = String.format(Locale.ROOT,
-        "ML Segment: %s | Opportunity: %s (%.1f%% confidence, anomaly=%s). "
-            + "Observed %d >₹2,000 attempts (%.1f%% fail rate), overall fail+cancel %.1f%%, 30d forecast ₹%.0f (band ₹%.0f–₹%.0f).",
-        p.merchantSegment(), p.opportunityType(), p.opportunityConfidence() * 100.0, p.anomalous(),
-        Math.round(f.highTicketOver2kCount()), f.highTicketFailureRate() * 100.0,
-        (f.failedShare() + f.cancelledAbandonedShare()) * 100.0,
-        p.projected30dVolumeInr(), p.forecastLowerInr(), p.forecastUpperInr());
+  private String appendTransition(
+      CopilotRecommendation rec,
+      String fromStatus,
+      String toStatus,
+      LocalDateTime timestamp,
+      String actor,
+      String note) {
+    return appendTransitionJson(
+        rec.getTransitionHistoryJson(), rec, fromStatus, toStatus, timestamp, actor, note);
+  }
 
-    return switch (p.opportunityType()) {
-      case "HIGH_TICKET_RETENTION" -> {
-        BigDecimal recoverable = ledger.atRiskVolume()
-            .multiply(new BigDecimal("0.65"))
-            .max(BigDecimal.valueOf(Math.max(0.0, f.highTicketFailedCount() * f.avgTicketInr() * 0.65)))
-            .setScale(2, RoundingMode.HALF_UP);
-        yield new RecommendationPlan(
-            riskLevel,
-            whySummary,
-            "UPI_EMI",
-            "Enable Zero-Surcharge UPI & Credit EMI on >₹2,000 Orders",
-            "ML classifier & One-Class SVM flagged high-ticket failure/abandonment drag alongside slowing growth. "
-                + "Offering instant UPI/EMI checkout preserves digital completion on large orders without violating RBI zero-surcharge rules.",
-            String.format(Locale.ROOT,
-                "Projected (model estimate, not guaranteed): up to ₹%s/mo in high-ticket digital volume preserved across %d elevated-risk orders.",
-                recoverable.setScale(0, RoundingMode.HALF_UP), Math.max(1L, ledger.atRiskCount())),
-            recoverable
-        );
+  private String appendTransitionJson(
+      String existingJson,
+      CopilotRecommendation rec,
+      String fromStatus,
+      String toStatus,
+      LocalDateTime timestamp,
+      String actor,
+      String note) {
+    List<LifecycleTransition> list = new ArrayList<>();
+    if (existingJson != null && !existingJson.isBlank()) {
+      try {
+        list.addAll(objectMapper.readValue(existingJson, new TypeReference<>() {}));
+      } catch (Exception ignored) {
       }
-      case "SETTLEMENT_RECONCILIATION_OPT" -> {
-        BigDecimal unlockable = BigDecimal.valueOf(Math.max(5000.0, f.pendingSettlementInr() * 0.85))
-            .setScale(2, RoundingMode.HALF_UP);
-        yield new RecommendationPlan(
-            riskLevel,
-            whySummary,
-            "INSTANT_SETTLEMENT",
-            "Activate Priority Same-Day Settlement & Reconciliation",
-            "Observed settlement delays (~" + Math.round(f.avgSettlementDelayHours())
-                + "h) and ₹" + Math.round(f.pendingSettlementInr())
-                + " pending payouts drive anomalous cash-cycle strain in the ML model.",
-            String.format(Locale.ROOT,
-                "Projected (model estimate, not guaranteed): unlocks ~₹%s/mo in faster same-day working-capital liquidity.",
-                unlockable.setScale(0, RoundingMode.HALF_UP)),
-            unlockable
-        );
-      }
-      case "UPI_GROWTH_ENGAGEMENT" -> {
-        BigDecimal projectedGain = BigDecimal.valueOf(Math.max(6000.0, f.nonUpiVolumeInr() * 0.12))
-            .setScale(2, RoundingMode.HALF_UP);
-        yield new RecommendationPlan(
-            riskLevel,
-            whySummary,
-            "WORKING_CAPITAL_CREDIT",
-            "Offer Merchant Growth Line + Zero-MDR UPI QR Acceptance Push",
-            "Non-UPI rails account for " + String.format(Locale.ROOT, "%.1f%%", f.cardOtherShare() * 100.0)
-                + " of transactions while overall growth remains positive; pairing working-capital credit with UPI QR promotion deepens digital margins.",
-            String.format(Locale.ROOT,
-                "Projected (model estimate, not guaranteed): ~₹%s/mo net acceptance & fee efficiency upside if card-heavy checkouts shift to UPI.",
-                projectedGain.setScale(0, RoundingMode.HALF_UP)),
-            projectedGain
-        );
-      }
-      default -> new RecommendationPlan(
-          "LOW",
-          whySummary,
-          "NO_ACTION_EXEMPT",
-          "Maintain Current Zero-MDR UPI Acceptance (No Intervention Needed)",
-          "Tribuo K-Means and Logistic Regression classify this workspace as healthy everyday digital acceptance with low failure/cancel friction and fast settlements.",
-          "Projected impact: ₹0 change needed — preserve current frictionless Soundbox/UPI QR acceptance.",
-          BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
-      );
-    };
+    } else if (rec.getCreatedAt() != null) {
+      list.add(new LifecycleTransition(
+          null, CopilotRecommendation.STATUS_PENDING, rec.getCreatedAt(), rec.getOwnerSub(), "Initial recommendation created."));
+    }
+    list.add(new LifecycleTransition(fromStatus, toStatus, timestamp, actor, note));
+    return toJson(list);
   }
 
   private LedgerMetrics computeLedgerMetrics(List<Transaction> collections) {
@@ -537,17 +580,6 @@ public class CopilotService {
       long atRiskCount,
       BigDecimal atRiskVolume,
       BigDecimal projectedMdrCost
-  ) {
-  }
-
-  private record RecommendationPlan(
-      String riskLevel,
-      String whySummary,
-      String recommendedAction,
-      String actionTitle,
-      String actionRationale,
-      String benefitSummary,
-      BigDecimal projectedRetainedMonthlyInr
   ) {
   }
 }

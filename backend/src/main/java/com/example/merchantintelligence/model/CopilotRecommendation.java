@@ -142,6 +142,45 @@ public class CopilotRecommendation {
   @Column(name = "analyzed_at")
   private LocalDateTime analyzedAt;
 
+  @Column(name = "recommendation_category", length = 64)
+  private String recommendationCategory;
+
+  @Column(name = "reliability_status", length = 32)
+  private String reliabilityStatus;
+
+  @Column(name = "data_quality_status", length = 32)
+  private String dataQualityStatus;
+
+  @Column(name = "eligibility_requirements", columnDefinition = "TEXT")
+  private String eligibilityRequirements;
+
+  @Column(name = "possible_trade_offs", columnDefinition = "TEXT")
+  private String possibleTradeOffs;
+
+  @Column(name = "structured_evidence_json", columnDefinition = "TEXT")
+  private String structuredEvidenceJson;
+
+  @Column(name = "comparison_alternatives_json", columnDefinition = "TEXT")
+  private String comparisonAlternativesJson;
+
+  @Column(name = "approved_at")
+  private LocalDateTime approvedAt;
+
+  @Column(name = "rejected_at")
+  private LocalDateTime rejectedAt;
+
+  @Column(name = "activated_at")
+  private LocalDateTime activatedAt;
+
+  @Column(name = "completed_at")
+  private LocalDateTime completedAt;
+
+  @Column(name = "last_action_by", length = 128)
+  private String lastActionBy;
+
+  @Column(name = "transition_history_json", columnDefinition = "TEXT")
+  private String transitionHistoryJson;
+
   public CopilotRecommendation() {
   }
 
@@ -188,26 +227,95 @@ public class CopilotRecommendation {
   }
 
   public void approve(String outcomeSummary, LocalDateTime timestamp) {
+    approve(outcomeSummary, timestamp, null, null);
+  }
+
+  public void approve(String outcomeSummary, LocalDateTime timestamp, String actor, String updatedHistoryJson) {
+    if (!STATUS_PENDING.equals(this.status)) {
+      throw new IllegalStateException("Cannot approve recommendation from status " + this.status + ".");
+    }
     this.status = STATUS_APPROVED;
     this.executionOutcome = outcomeSummary;
     this.decidedAt = timestamp;
+    this.approvedAt = timestamp;
+    if (actor != null) this.lastActionBy = actor;
+    if (updatedHistoryJson != null) this.transitionHistoryJson = updatedHistoryJson;
   }
 
   public void reject(String outcomeSummary, LocalDateTime timestamp) {
+    reject(outcomeSummary, timestamp, null, null);
+  }
+
+  public void reject(String outcomeSummary, LocalDateTime timestamp, String actor, String updatedHistoryJson) {
+    if (!STATUS_PENDING.equals(this.status)) {
+      throw new IllegalStateException("Cannot reject recommendation from status " + this.status + ".");
+    }
     this.status = STATUS_REJECTED;
     this.executionOutcome = outcomeSummary;
     this.decidedAt = timestamp;
+    this.rejectedAt = timestamp;
+    if (actor != null) this.lastActionBy = actor;
+    if (updatedHistoryJson != null) this.transitionHistoryJson = updatedHistoryJson;
   }
 
   public void activateSimulated(String outcomeSummary) {
+    activateSimulated(outcomeSummary, LocalDateTime.now(), null, null);
+  }
+
+  public void activateSimulated(String outcomeSummary, LocalDateTime timestamp, String actor, String updatedHistoryJson) {
+    if (!STATUS_APPROVED.equals(this.status)) {
+      throw new IllegalStateException("Cannot activate recommendation from status " + this.status + ".");
+    }
     this.status = STATUS_ACTIVATED;
     this.executionOutcome = outcomeSummary;
+    this.activatedAt = timestamp;
+    if (actor != null) this.lastActionBy = actor;
+    if (updatedHistoryJson != null) this.transitionHistoryJson = updatedHistoryJson;
   }
 
   public void completeWithMeasuredImpact(BigDecimal actualImpactInr, String outcomeSummary) {
+    completeWithMeasuredImpact(actualImpactInr, outcomeSummary, LocalDateTime.now(), null, null);
+  }
+
+  public void completeWithMeasuredImpact(
+      BigDecimal actualImpactInr,
+      String outcomeSummary,
+      LocalDateTime timestamp,
+      String actor,
+      String updatedHistoryJson) {
+    if (!STATUS_APPROVED.equals(this.status) && !STATUS_ACTIVATED.equals(this.status)) {
+      throw new IllegalStateException("Cannot complete recommendation from status " + this.status + ".");
+    }
+    if (this.activatedAt == null) {
+      this.activatedAt = timestamp;
+    }
     this.status = STATUS_COMPLETED;
     this.actualMeasuredImpactInr = actualImpactInr;
     this.executionOutcome = outcomeSummary;
+    this.completedAt = timestamp;
+    if (actor != null) this.lastActionBy = actor;
+    if (updatedHistoryJson != null) this.transitionHistoryJson = updatedHistoryJson;
+  }
+
+  public void enrichPhase2Decision(
+      String recommendationCategory,
+      String reliabilityStatus,
+      String dataQualityStatus,
+      String eligibilityRequirements,
+      String possibleTradeOffs,
+      String structuredEvidenceJson,
+      String comparisonAlternativesJson,
+      String lastActionBy,
+      String transitionHistoryJson) {
+    this.recommendationCategory = recommendationCategory;
+    this.reliabilityStatus = reliabilityStatus;
+    this.dataQualityStatus = dataQualityStatus;
+    this.eligibilityRequirements = eligibilityRequirements;
+    this.possibleTradeOffs = possibleTradeOffs;
+    this.structuredEvidenceJson = structuredEvidenceJson;
+    this.comparisonAlternativesJson = comparisonAlternativesJson;
+    this.lastActionBy = lastActionBy;
+    this.transitionHistoryJson = transitionHistoryJson;
   }
 
   public void failActivation(String failureNote) {
@@ -281,4 +389,17 @@ public class CopilotRecommendation {
   public String getTopFeaturesJson() { return topFeaturesJson; }
   public String getModelVersion() { return modelVersion; }
   public LocalDateTime getAnalyzedAt() { return analyzedAt; }
+  public String getRecommendationCategory() { return recommendationCategory; }
+  public String getReliabilityStatus() { return reliabilityStatus; }
+  public String getDataQualityStatus() { return dataQualityStatus; }
+  public String getEligibilityRequirements() { return eligibilityRequirements; }
+  public String getPossibleTradeOffs() { return possibleTradeOffs; }
+  public String getStructuredEvidenceJson() { return structuredEvidenceJson; }
+  public String getComparisonAlternativesJson() { return comparisonAlternativesJson; }
+  public LocalDateTime getApprovedAt() { return approvedAt; }
+  public LocalDateTime getRejectedAt() { return rejectedAt; }
+  public LocalDateTime getActivatedAt() { return activatedAt; }
+  public LocalDateTime getCompletedAt() { return completedAt; }
+  public String getLastActionBy() { return lastActionBy; }
+  public String getTransitionHistoryJson() { return transitionHistoryJson; }
 }

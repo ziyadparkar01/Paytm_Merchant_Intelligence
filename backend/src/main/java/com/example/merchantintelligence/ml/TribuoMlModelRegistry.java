@@ -7,9 +7,12 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.zip.ZipEntry;
@@ -30,16 +33,18 @@ import org.tribuo.clustering.kmeans.KMeansModel;
 import org.tribuo.regression.Regressor;
 
 /**
- * Loads the serialized Tribuo ML ensemble bundle at startup and executes live
- * inference strictly from the loaded artifacts. If the bundle is missing or corrupt,
- * marks status unavailable and throws AiCoreUnavailableException (HTTP 503) rather
- * than falling back to hardcoded heuristics.
+ * Loads the serialized Tribuo ML ensemble bundle at startup and executes calibrated
+ * inference strictly from the loaded artifacts with clear separation between
+ * Out-of-Distribution / support gating and validated behavioral anomaly detection.
  */
 @Component
 public class TribuoMlModelRegistry implements MlModelRegistry {
 
   private static final Logger log = LoggerFactory.getLogger(TribuoMlModelRegistry.class);
   private static final ObjectMapper MAPPER = new ObjectMapper();
+
+  private static final int MIN_TRANSACTIONS_REQUIRED = 5;
+  private static final int MIN_DAYS_REQUIRED = 2;
 
   private final ResourceLoader resourceLoader;
   private final String modelPath;
@@ -59,7 +64,7 @@ public class TribuoMlModelRegistry implements MlModelRegistry {
 
   public TribuoMlModelRegistry(
       ResourceLoader resourceLoader,
-      @Value("${app.ml.model-path:classpath:ml/merchant-copilot-models-v1.0.0.bin}") String modelPath) {
+      @Value("${app.ml.model-path:classpath:ml/merchant-copilot-models-v2.1.0.bin}") String modelPath) {
     this.resourceLoader = resourceLoader;
     this.modelPath = modelPath == null ? "" : modelPath.trim();
   }
@@ -133,70 +138,202 @@ public class TribuoMlModelRegistry implements MlModelRegistry {
       throw new AiCoreUnavailableException(
           "Central Java ML models are unavailable (" + status + "): " + lastError);
     }
-
-    ModelManifest manifest = bundle.manifest();
-    double[] raw = features.toVector();
-    double[] scaled = manifest.scaler().transform(raw);
-
-    // 1. K-Means Merchant Segmentation
-    Prediction<ClusterID> clusterPred = bundle.kMeansModel().predict(
-        TribuoDatasetHelper.toExample(new ClusterID(ClusterID.UNASSIGNED), scaled, MerchantFeatures.FEATURE_NAMES));
-    int clusterId = clusterPred.getOutput().getID();
-    String segment = manifest.clusterSegmentMap().getOrDefault(clusterId, "CLUSTER_" + clusterId);
-    double clusterDist = distanceToCentroid(bundle.kMeansModel(), clusterId, scaled);
-
-    // 2. One-Class SVM Anomaly Detection
-    Prediction<Event> anomalyPred = bundle.anomalyModel().predict(
-        TribuoDatasetHelper.toExample(new Event(Event.EventType.UNKNOWN), scaled, MerchantFeatures.FEATURE_NAMES));
-    boolean isAnomalous = anomalyPred.getOutput().getType() == Event.EventType.ANOMALOUS;
-    double anomalyScore = anomalyPred.getOutput().getScore();
-
-    // 3. Logistic Regression / LinearSGD Opportunity Classification
-    Prediction<Label> clsPred = bundle.classifierModel().predict(
-        TribuoDatasetHelper.toExample(new Label(Label.UNKNOWN), scaled, MerchantFeatures.FEATURE_NAMES));
-    String opportunityType = clsPred.getOutput().getLabel();
-    Map<String, Double> probabilities = new LinkedHashMap<>();
-    clsPred.getOutputScores().forEach((labelKey, labelVal) ->
-        probabilities.put(labelKey, Math.round(labelVal.getScore() * 10000.0) / 10000.0));
-    double confidence = probabilities.getOrDefault(opportunityType, clsPred.getOutput().getScore());
-    if (Double.isNaN(confidence) || confidence <= 0.0) {
-      confidence = 0.5;
+    if (features == null) {
+      throw new IllegalArgumentException("MerchantFeatures cannot be null.");
     }
 
-    // 4. LinearSGD 30-Day Trend Regression + Empirical Uncertainty Band
-    Prediction<Regressor> trendPred = bundle.trendModel().predict(
-        TribuoDatasetHelper.toExample(
-            new Regressor(MerchantModelTrainer.TARGET_DIMENSION, Double.NaN),
-            scaled,
-            MerchantFeatures.FEATURE_NAMES));
-    double rawTrendInr = Math.max(0.0, trendPred.getOutput().getValues()[0] * 1000.0);
-    double halfBandInr = Math.max(5000.0, manifest.trendResidualStdInr() * 1.28);
-    double lowerInr = Math.max(0.0, rawTrendInr - halfBandInr);
-    double upperInr = rawTrendInr + halfBandInr;
+    ModelManifest manifest = bundle.manifest();
+    ModelManifest.TrainingConfig cfg = manifest.trainingConfig();
+    double temperature = cfg != null && cfg.calibrationTemperature() > 0.0 ? cfg.calibrationTemperature() : 1.0;
+    double distP95 = cfg != null && cfg.clusterDistanceP95() > 0.0 ? cfg.clusterDistanceP95() : 4.5;
+    double distP99 = cfg != null && cfg.clusterDistanceP99() > 0.0 ? cfg.clusterDistanceP99() : 6.0;
+    double maxValidZ = cfg != null && cfg.maxValidOutlierZ() > 0.0 ? cfg.maxValidOutlierZ() : 4.5;
+    double minValidConf = cfg != null && cfg.minValidConfidence() > 0.0 ? cfg.minValidConfidence() : 0.55;
+    double minMargin = cfg != null && cfg.minProbabilityMargin() > 0.0 ? cfg.minProbabilityMargin() : 0.15;
+    double svmThreshold = cfg != null ? cfg.svmDecisionThreshold() : 0.0;
+    double conformalBaseQ = cfg != null && cfg.conformalLogResidualQ80() > 0.0 ? cfg.conformalLogResidualQ80() : 0.30;
 
-    Map<String, Double> zDrivers = manifest.scaler().topZScoreDrivers(raw, 4);
+    String nowIso = Instant.now().toString();
+
+    // Gate 1: Insufficient transaction history or zero/invalid volume
+    List<String> insufficientReasons = new ArrayList<>();
+    if (features.transactionCount() < MIN_TRANSACTIONS_REQUIRED) {
+      insufficientReasons.add("Only " + features.transactionCount()
+          + " valid transaction(s); at least " + MIN_TRANSACTIONS_REQUIRED + " are required for ML inference.");
+    }
+    if (features.observedDays() < MIN_DAYS_REQUIRED) {
+      insufficientReasons.add("Observed window spans only " + features.observedDays()
+          + " day(s); at least " + MIN_DAYS_REQUIRED + " days are needed.");
+    }
+    if (features.totalVolumeInr() <= 0.0) {
+      insufficientReasons.add("Successful payment volume is ₹0; cannot estimate growth or opportunity reliably.");
+    }
+    if (!insufficientReasons.isEmpty()) {
+      return new MlPrediction(
+          -1,
+          "INSUFFICIENT_DATA",
+          0.0,
+          false,
+          0.0,
+          "INSUFFICIENT_DATA",
+          0.0,
+          Map.of(),
+          0.0,
+          0.0,
+          0.0,
+          Map.of(),
+          manifest.modelName(),
+          manifest.modelVersion(),
+          manifest.trainedAtIso(),
+          nowIso,
+          PredictionReliability.INSUFFICIENT_DATA,
+          insufficientReasons,
+          0.0,
+          0.0,
+          0.0,
+          true
+      );
+    }
+
+    FeatureScaler scaler = manifest.scaler();
+    List<String> modelFeatureNames = scaler.resolvedModelFeatureNames();
+    List<String> clusterFeatureNames = scaler.resolvedClusterFeatureNames();
+    double[] raw = features.toVector();
+    double[] modelVec = scaler.transformModelFeatures(raw);
+    double[] clusterVec = scaler.transformClusterFeatures(raw);
+    double maxOutlierZ = scaler.maxAbsUnclippedModelZScore(raw);
+
+    // 1. 8-Feature Orthogonal K-Means Segmentation
+    Prediction<ClusterID> clusterPred = bundle.kMeansModel().predict(
+        TribuoDatasetHelper.toExample(new ClusterID(ClusterID.UNASSIGNED), clusterVec, clusterFeatureNames));
+    int clusterId = clusterPred.getOutput().getID();
+    String segment = manifest.clusterSegmentMap().getOrDefault(clusterId, "SEGMENT_" + clusterId);
+    double clusterDist = distanceToCentroid(bundle.kMeansModel(), clusterId, clusterVec, clusterFeatureNames);
+
+    // 2. Calibrated-Threshold One-Class SVM Anomaly Score
+    Prediction<Event> anomalyPred = bundle.anomalyModel().predict(
+        TribuoDatasetHelper.toExample(new Event(Event.EventType.UNKNOWN), modelVec, modelFeatureNames));
+    double rawAnomalyScore = anomalyPred.getOutput().getScore();
+    double anomalyScore = Double.isFinite(rawAnomalyScore) ? rawAnomalyScore : 0.0;
+    boolean rawSvmAnomalous = anomalyScore < svmThreshold;
+
+    // 3. Regularized Logistic SGD Classification + Temperature Calibration
+    Prediction<Label> clsPred = bundle.classifierModel().predict(
+        TribuoDatasetHelper.toExample(new Label(Label.UNKNOWN), modelVec, modelFeatureNames));
+    String opportunityType = clsPred.getOutput().getLabel();
+    Map<String, Double> rawProbs = new LinkedHashMap<>();
+    clsPred.getOutputScores().forEach((k, v) -> {
+      double s = v.getScore();
+      rawProbs.put(k, Double.isFinite(s) ? s : 0.0);
+    });
+    Map<String, Double> calibratedProbs = MerchantModelTrainer.applyTemperatureScaling(rawProbs, temperature);
+
+    double rawMaxProb = rawProbs.getOrDefault(opportunityType, 0.0);
+    List<Double> sortedProbs = calibratedProbs.values().stream()
+        .sorted(Comparator.reverseOrder())
+        .toList();
+    double top1 = sortedProbs.isEmpty() ? 0.0 : sortedProbs.get(0);
+    double top2 = sortedProbs.size() > 1 ? sortedProbs.get(1) : 0.0;
+    double margin = Math.max(0.0, top1 - top2);
+
+    // 4. Huber Log-Scale Trend Regression + Locally Weighted Conformal Prediction Interval
+    double projected30d = MerchantModelTrainer.predictTrendInr(
+        bundle.trendModel(), raw, scaler, modelFeatureNames);
+    double diffScale = MerchantModelTrainer.forecastDifficultyScale(raw);
+    double halfWidthLog = conformalBaseQ * diffScale;
+    double lowerInr = projected30d * Math.exp(-halfWidthLog);
+    double upperInr = projected30d * Math.exp(halfWidthLog);
+
+    Map<String, Double> zDrivers = scaler.topZScoreDrivers(raw, 4);
+
+    // Separate OOD / support gating from validated behavioral anomaly detection
+    List<String> reliabilityReasons = new ArrayList<>();
+    PredictionReliability reliability;
+    boolean outOfDistribution = maxOutlierZ > maxValidZ || clusterDist > distP99;
+    boolean validatedBehavioralAnomaly;
+
+    if (outOfDistribution) {
+      reliability = PredictionReliability.UNSUPPORTED_PROFILE;
+      segment = "OUT_OF_DISTRIBUTION";
+      // OOD points lie outside training density; do not conflate OOD with a behavioral anomaly verdict
+      validatedBehavioralAnomaly = false;
+      if (maxOutlierZ > maxValidZ) {
+        reliabilityReasons.add(String.format(Locale.ROOT,
+            "Out-of-distribution feature deviation (max |z|=%.2f exceeds training support %.1f).",
+            maxOutlierZ, maxValidZ));
+      }
+      if (clusterDist > distP99) {
+        reliabilityReasons.add(String.format(Locale.ROOT,
+            "Nearest cluster distance %.2f exceeds 99th-percentile training boundary (%.2f).",
+            clusterDist, distP99));
+      }
+    } else {
+      validatedBehavioralAnomaly = rawSvmAnomalous;
+      if (features.transactionCount() < 12 || features.observedDays() < 7) {
+        reliabilityReasons.add(String.format(Locale.ROOT,
+            "Short or sparse ledger (%d txns across %d days); treat trend and recommendations as advisory.",
+            features.transactionCount(), features.observedDays()));
+      }
+      if (!Double.isFinite(top1) || top1 < minValidConf || margin < minMargin) {
+        reliabilityReasons.add(String.format(Locale.ROOT,
+            "Borderline class separation (calibrated prob=%.1f%%, top-2 margin=%.1f%%).",
+            top1 * 100.0, margin * 100.0));
+      }
+      if (clusterDist > distP95) {
+        reliabilityReasons.add(String.format(Locale.ROOT,
+            "Merchant profile lies near the outer training boundary (distance=%.2f > P95 %.2f).",
+            clusterDist, distP95));
+      }
+      if (features.missingTimestampCount() > features.transactionCount() * 0.30) {
+        reliabilityReasons.add("Over 30% of transactions lacked valid timestamps; growth rate accuracy is degraded.");
+      }
+      if ("SETTLEMENT_RECONCILIATION_OPT".equals(opportunityType) && !features.settlementDataObserved()) {
+        reliabilityReasons.add("CSV/ledger omitted settledAt timestamps; settlement delay relies on neutral defaults.");
+      }
+      if (features.invalidAmountCount() > 0) {
+        reliabilityReasons.add(features.invalidAmountCount()
+            + " malformed/non-positive amount row(s) excluded prior to feature extraction.");
+      }
+      if (features.duplicateTransactionCount() > 0) {
+        reliabilityReasons.add(features.duplicateTransactionCount()
+            + " potential duplicate transaction record(s) detected in batch.");
+      }
+      reliability = reliabilityReasons.isEmpty()
+          ? PredictionReliability.VALID
+          : PredictionReliability.LOW_CONFIDENCE;
+    }
 
     return new MlPrediction(
         clusterId,
         segment,
-        Math.round(clusterDist * 1000.0) / 1000.0,
-        isAnomalous,
-        Math.round(anomalyScore * 10000.0) / 10000.0,
+        round3(clusterDist),
+        validatedBehavioralAnomaly,
+        round4(anomalyScore),
         opportunityType,
-        Math.round(confidence * 10000.0) / 10000.0,
-        probabilities,
-        Math.round(rawTrendInr * 100.0) / 100.0,
-        Math.round(lowerInr * 100.0) / 100.0,
-        Math.round(upperInr * 100.0) / 100.0,
+        round4(top1),
+        calibratedProbs,
+        round2(projected30d),
+        round2(lowerInr),
+        round2(upperInr),
         zDrivers,
         manifest.modelName(),
         manifest.modelVersion(),
         manifest.trainedAtIso(),
-        Instant.now().toString()
+        nowIso,
+        reliability,
+        reliabilityReasons,
+        round4(rawMaxProb),
+        round4(margin),
+        round3(maxOutlierZ),
+        outOfDistribution
     );
   }
 
-  private double distanceToCentroid(KMeansModel model, int clusterId, double[] scaled) {
+  private double distanceToCentroid(
+      KMeansModel model,
+      int clusterId,
+      double[] clusterVec,
+      List<String> clusterFeatureNames) {
     List<List<Feature>> centroids = model.getCentroids();
     if (clusterId < 0 || clusterId >= centroids.size()) {
       return 0.0;
@@ -205,11 +342,11 @@ public class TribuoMlModelRegistry implements MlModelRegistry {
     for (Feature f : centroids.get(clusterId)) {
       map.put(f.getName(), f.getValue());
     }
-    double[] cVec = new double[MerchantFeatures.FEATURE_NAMES.size()];
-    for (int i = 0; i < MerchantFeatures.FEATURE_NAMES.size(); i++) {
-      cVec[i] = map.getOrDefault(MerchantFeatures.FEATURE_NAMES.get(i), 0.0);
+    double[] cVec = new double[clusterFeatureNames.size()];
+    for (int i = 0; i < clusterFeatureNames.size(); i++) {
+      cVec[i] = map.getOrDefault(clusterFeatureNames.get(i), 0.0);
     }
-    return TribuoDatasetHelper.euclideanDistance(scaled, cVec);
+    return TribuoDatasetHelper.euclideanDistance(clusterVec, cVec);
   }
 
   private LoadedBundle readBundle(InputStream stream) throws IOException {
@@ -252,5 +389,17 @@ public class TribuoMlModelRegistry implements MlModelRegistry {
           + "; expected " + target.getName());
     }
     return target.cast(loaded);
+  }
+
+  private static double round2(double v) {
+    return Double.isFinite(v) ? Math.round(v * 100.0) / 100.0 : 0.0;
+  }
+
+  private static double round3(double v) {
+    return Double.isFinite(v) ? Math.round(v * 1000.0) / 1000.0 : 0.0;
+  }
+
+  private static double round4(double v) {
+    return Double.isFinite(v) ? Math.round(v * 10000.0) / 10000.0 : 0.0;
   }
 }

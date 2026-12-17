@@ -1868,3 +1868,92 @@ footer {
     grid-template-columns: 1fr;
   }
 }
+
+/* Phase 2 Data Quality, Structured Evidence & Comparison */
+.dq-issue-list {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.dq-issue-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  background: #f8fafc;
+  border: 1px solid #dbe4ee;
+  border-left: 4px solid #d97706;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+}
+
+.dq-issue-item.sev-HIGH {
+  border-left-color: #dc2626;
+  background: #fef2f2;
+}
+
+.dq-issue-item.sev-LOW {
+  border-left-color: #64748b;
+}
+
+.evidence-details {
+  margin-top: 14px;
+  border: 1px solid #dbe4ee;
+  border-radius: 10px;
+  background: #ffffff;
+  padding: 12px 14px;
+}
+
+.evidence-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--brand-primary);
+}
+
+.evidence-grid-6 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.comparison-table-wrap {
+  margin-top: 14px;
+  border: 1px solid #dbe4ee;
+  border-radius: 10px;
+  padding: 14px;
+  background: #f8fafc;
+}
+
+.comparison-row-preferred {
+  background: #eff6ff;
+}
+
+.timeline-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.timeline-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 12px;
+}
+
+@media (max-width: 900px) {
+  .evidence-grid-6 {
+    grid-template-columns: 1fr;
+  }
+}
