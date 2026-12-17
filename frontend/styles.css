@@ -2118,6 +2118,24 @@ footer {
   .impact-kv-grid {
     grid-template-columns: repeat(2, 1fr);
   }
+}
+
+.demo-bar-controls {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.demo-bar-controls select {
+  flex: 1;
+  min-width: 240px;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  font-size: 13px;
+}
   .impact-interpretation-grid {
     grid-template-columns: 1fr;
   }

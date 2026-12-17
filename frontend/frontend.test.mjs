@@ -40,6 +40,7 @@ function makeDomHarness(fetchImpl) {
       dataset: {},
       style: {},
       children: [],
+      options: [],
       files: [],
       value: "",
       checked: false,
@@ -464,4 +465,26 @@ test("renders Phase 3 Impact Measurement baseline, comparison (with N/A), interp
   elements.get("postCsvFileInput").files = [{ name: "dup.csv", size: 100 }];
   await sandbox.handlePostInterventionUpload(rec.id);
   assert.match(elements.get("postCsvStatusMsg").textContent, /Duplicate batch rejected/);
+});
+
+test("renders Phase 4 demo scenario selector, alerts card, and synthetic mode badge", () => {
+  const { sandbox, elements } = makeDomHarness();
+  sandbox.applyUserProfile({
+    fullName: "Demo Owner",
+    merchantName: "Metro Fashion (Synthetic)",
+    email: "demo@local",
+    activeMerchantId: "SYNTH_PAYMENT_FAILURE_MERCHANT_abc123",
+  });
+  assert.equal(elements.get("syntheticModeBadge").classList.contains("hidden"), false);
+
+  sandbox.renderDemoScenarioBar([
+    { key: "HEALTHY_MERCHANT", merchantName: "FreshBasket Kirana (Synthetic)", profileType: "Healthy Merchant", hasPostInterventionCsv: false },
+    { key: "PAYMENT_FAILURE_MERCHANT", merchantName: "Metro Fashion (Synthetic)", profileType: "Payment Failure Merchant", hasPostInterventionCsv: true },
+  ], { active: true });
+  assert.match(elements.get("demoScenarioSelect").innerHTML, /PAYMENT_FAILURE_MERCHANT/);
+
+  sandbox.renderMerchantAlerts([
+    { alertKey: "FAILURE_RATE_SPIKE", severity: "HIGH", title: "Transaction failure rate requires review", evidenceSummary: "Observed 18.0% failure rate." },
+  ]);
+  assert.match(elements.get("copilotAlertsBody").innerHTML, /Transaction failure rate requires review/);
 });

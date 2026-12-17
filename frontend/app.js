@@ -116,6 +116,10 @@ function applyUserProfile(user) {
     const safeWorkspaceLabel = activeMerchant.startsWith("rzp_") ? "RAZORPAY" : activeMerchant;
     badgeEl.textContent = `WORKSPACE: ${safeWorkspaceLabel}`;
   }
+  const synthBadge = document.getElementById("syntheticModeBadge");
+  if (synthBadge) {
+    synthBadge.classList.toggle("hidden", !activeMerchant.startsWith("SYNTH_"));
+  }
   const welcomeNameEl = document.getElementById("welcomeMerchantName");
   if (welcomeNameEl) {
     welcomeNameEl.textContent = maskKeyText(user.merchantName || user.fullName || "there");
@@ -722,12 +726,14 @@ async function apiRequestOptional(path, options = {}) {
 
 async function loadCopilotJourney() {
   const msgEl = document.getElementById("copilotStatusMsg");
-  const [consentRes, statusRes, recsRes, modelRes, historyRes] = await Promise.allSettled([
+  const [consentRes, statusRes, recsRes, modelRes, historyRes, scenariosRes, alertsRes] = await Promise.allSettled([
     apiRequest("/consent"),
     apiRequest("/copilot/status"),
     apiRequest("/copilot/recommendations"),
     apiRequest("/copilot/model-info"),
     apiRequestOptional("/copilot/impact/history"),
+    apiRequestOptional("/demo/scenarios"),
+    apiRequestOptional("/copilot/alerts"),
   ]);
 
   const consent = consentRes.status === "fulfilled" ? consentRes.value : null;
@@ -760,6 +766,11 @@ async function loadCopilotJourney() {
   if (consent) {
     renderConsentCard(consent);
   }
+  renderDemoScenarioBar(
+    scenariosRes.status === "fulfilled" ? scenariosRes.value : [],
+    consent
+  );
+  renderMerchantAlerts(alertsRes.status === "fulfilled" ? alertsRes.value : []);
   renderCopilotStatus(consent, copilotStatus, recommendations);
   renderTransparencyPanel(modelInfo, recommendations?.[0] || null);
   renderCopilotRecommendations(recommendations, copilotStatus, consent);
@@ -2589,6 +2600,145 @@ document.getElementById("nextPage").addEventListener("click", () => {
 });
 
 document.getElementById("askForm").addEventListener("submit", handleAssistantSubmit);
+document.getElementById("demoLoginBtn")?.addEventListener("click", handleDemoLogin);
+document.getElementById("loadDemoScenarioBtn")?.addEventListener("click", handleLoadDemoScenario);
+document.getElementById("downloadPostDemoCsvBtn")?.addEventListener("click", handleDownloadDemoPostCsv);
+document.getElementById("exportReportBtn")?.addEventListener("click", handleExportPdfReport);
+document.getElementById("demoScenarioSelect")?.addEventListener("change", updateDemoPostCsvButton);
+
+function renderDemoScenarioBar(scenarios, consent) {
+  const select = document.getElementById("demoScenarioSelect");
+  const loadBtn = document.getElementById("loadDemoScenarioBtn");
+  const exportBtn = document.getElementById("exportReportBtn");
+  if (!select) return;
+
+  const list = Array.isArray(scenarios) ? scenarios : [];
+  state.copilot.demoScenarios = list;
+  const prevVal = select.value;
+  if (list.length > 0 && select.options.length <= 1) {
+    select.innerHTML = `<option value="">Select a synthetic merchant scenario...</option>`
+      + list.map((s) => `<option value="${escapeHtml(s.key)}">${escapeHtml(s.merchantName)} — ${escapeHtml(s.profileType)}</option>`).join("");
+    if (prevVal) select.value = prevVal;
+  }
+  if (loadBtn) {
+    loadBtn.disabled = !consent?.active;
+  }
+  if (exportBtn) {
+    exportBtn.disabled = !consent?.active;
+  }
+  updateDemoPostCsvButton();
+}
+
+function updateDemoPostCsvButton() {
+  const select = document.getElementById("demoScenarioSelect");
+  const dlBtn = document.getElementById("downloadPostDemoCsvBtn");
+  if (!select || !dlBtn) return;
+  const chosen = (state.copilot.demoScenarios || []).find((s) => s.key === select.value);
+  dlBtn.classList.toggle("hidden", !chosen?.hasPostInterventionCsv);
+}
+
+function renderMerchantAlerts(alerts) {
+  const card = document.getElementById("copilotAlertsCard");
+  const badge = document.getElementById("alertsCountBadge");
+  const body = document.getElementById("copilotAlertsBody");
+  if (!card || !body) return;
+  const list = Array.isArray(alerts) ? alerts : [];
+  if (list.length === 0) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  if (badge) {
+    badge.textContent = `${list.length} SIGNAL${list.length === 1 ? "" : "S"}`;
+    const hasHigh = list.some((a) => a.severity === "HIGH");
+    badge.className = `badge ${hasHigh ? "badge-failed" : "badge-neutral"}`;
+  }
+  body.innerHTML = `<div class="dq-issue-list">${list.map((a) => `
+    <div class="dq-issue-item sev-${escapeHtml(a.severity)}">
+      <div>
+        <strong>${escapeHtml(a.title)}</strong>
+        <div class="muted" style="margin-top:2px;">${escapeHtml(a.evidenceSummary)}</div>
+      </div>
+      <span class="badge ${a.severity === "HIGH" ? "badge-failed" : (a.severity === "MEDIUM" ? "badge-pending" : "badge-success")}">${escapeHtml(a.severity)}</span>
+    </div>`).join("")}</div>`;
+}
+
+async function handleDemoLogin() {
+  clearAuthError();
+  try {
+    const auth = await apiRequest("/auth/demo", { method: "POST", skipAuthHeader: true });
+    saveSession(auth);
+    showWorkspace(auth.user);
+    applyUserProfile(auth.user);
+    await loadDashboard();
+  } catch (err) {
+    showAuthError(`Demo login failed: ${err.message}`);
+  }
+}
+
+async function handleLoadDemoScenario() {
+  const select = document.getElementById("demoScenarioSelect");
+  const statusEl = document.getElementById("demoScenarioStatus");
+  const key = select?.value;
+  if (!key) {
+    if (statusEl) statusEl.textContent = "Please choose a synthetic merchant scenario first.";
+    return;
+  }
+  if (statusEl) statusEl.textContent = "Loading deterministic synthetic ledger...";
+  try {
+    const res = await apiRequest(`/demo/scenarios/${encodeURIComponent(key)}/load`, { method: "POST" });
+    if (state.session?.user) {
+      state.session.user.activeMerchantId = res.merchantId;
+      state.session.user.merchantName = res.merchantName;
+      saveSession(state.session);
+      applyUserProfile(state.session.user);
+    }
+    if (statusEl) statusEl.textContent = `${res.message} [${res.dataLabel}]`;
+    await loadDashboard();
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Could not load scenario: ${err.message}`;
+  }
+}
+
+async function handleDownloadDemoPostCsv() {
+  const key = document.getElementById("demoScenarioSelect")?.value;
+  const statusEl = document.getElementById("demoScenarioStatus");
+  if (!key) return;
+  try {
+    const headers = state.session?.token ? { Authorization: `Bearer ${state.session.token}` } : {};
+    const resp = await fetch(`${API_BASE}/demo/scenarios/${encodeURIComponent(key)}/post-csv`, { headers });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `demo-post-${key.toLowerCase()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    if (statusEl) statusEl.textContent = "Downloaded paired post-intervention CSV for upload in Step C below.";
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Download failed: ${err.message}`;
+  }
+}
+
+async function handleExportPdfReport() {
+  const statusEl = document.getElementById("demoScenarioStatus");
+  try {
+    const headers = state.session?.token ? { Authorization: `Bearer ${state.session.token}` } : {};
+    const resp = await fetch(`${API_BASE}/copilot/report/export`, { headers });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "merchant-copilot-report.pdf";
+    a.click();
+    URL.revokeObjectURL(url);
+    if (statusEl) statusEl.textContent = "Exported Merchant Action & Impact PDF report.";
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Report export failed: ${err.message}`;
+  }
+}
 
 async function initializeApp() {
   clearAuthError();
@@ -2637,6 +2787,10 @@ async function initializeApp() {
       renderGoogleSignInButton(clientId);
     } else if (!preconfiguredClientId) {
       setupHint.classList.remove("hidden");
+    }
+    const demoBtn = document.getElementById("demoLoginBtn");
+    if (demoBtn) {
+      demoBtn.classList.toggle("hidden", !config.demoLoginEnabled);
     }
   } catch (err) {
     setWarmupStatus("Backend server unreachable — click Retry or wait a moment.");
