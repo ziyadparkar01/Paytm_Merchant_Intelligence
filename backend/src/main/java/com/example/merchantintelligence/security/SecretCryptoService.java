@@ -25,8 +25,7 @@ public class SecretCryptoService {
   private final SecretKey key;
   private final SecureRandom random = new SecureRandom();
 
-  public SecretCryptoService(
-      @Value("${app.gateway.encryption-key:${app.auth.jwt-secret}}") String rawKey) {
+  public SecretCryptoService(@Value("${app.gateway.encryption-key:}") String rawKey) {
     this.key = deriveKey(rawKey);
   }
 
@@ -72,10 +71,13 @@ public class SecretCryptoService {
   }
 
   private SecretKey deriveKey(String rawKey) {
+    if (rawKey == null || rawKey.isBlank()) {
+      throw new IllegalStateException(
+          "app.gateway.encryption-key must be configured independently of app.auth.jwt-secret.");
+    }
     try {
-      String safe = (rawKey == null || rawKey.isBlank()) ? "dev-gateway-fallback-key" : rawKey;
       byte[] digest = MessageDigest.getInstance("SHA-256")
-          .digest(safe.getBytes(StandardCharsets.UTF_8));
+          .digest(rawKey.trim().getBytes(StandardCharsets.UTF_8));
       return new SecretKeySpec(digest, "AES");
     } catch (Exception ex) {
       throw new IllegalStateException("AES key derivation failed.", ex);

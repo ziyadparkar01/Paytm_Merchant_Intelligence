@@ -26,6 +26,9 @@ public class CopilotRecommendation {
   public static final String STATUS_PENDING = "PENDING_APPROVAL";
   public static final String STATUS_APPROVED = "APPROVED";
   public static final String STATUS_REJECTED = "REJECTED";
+  public static final String STATUS_ACTIVATED = "ACTIVATED";
+  public static final String STATUS_COMPLETED = "COMPLETED";
+  public static final String STATUS_FAILED = "FAILED";
 
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -97,6 +100,48 @@ public class CopilotRecommendation {
   @Column(name = "decided_at")
   private LocalDateTime decidedAt;
 
+  @Column(name = "ml_segment", length = 64)
+  private String mlSegment;
+
+  @Column(name = "opportunity_type", length = 64)
+  private String opportunityType;
+
+  @Column(name = "anomaly_detected")
+  private boolean anomalyDetected;
+
+  @Column(name = "anomaly_score")
+  private double anomalyScore;
+
+  @Column(name = "confidence_score")
+  private double confidenceScore;
+
+  @Column(name = "projected_30d_volume_inr", precision = 12, scale = 2)
+  private BigDecimal projected30dVolumeInr;
+
+  @Column(name = "forecast_lower_inr", precision = 12, scale = 2)
+  private BigDecimal forecastLowerInr;
+
+  @Column(name = "forecast_upper_inr", precision = 12, scale = 2)
+  private BigDecimal forecastUpperInr;
+
+  @Column(name = "actual_measured_impact_inr", precision = 12, scale = 2)
+  private BigDecimal actualMeasuredImpactInr;
+
+  @Column(name = "observed_facts_json", columnDefinition = "TEXT")
+  private String observedFactsJson;
+
+  @Column(name = "possible_explanations_json", columnDefinition = "TEXT")
+  private String possibleExplanationsJson;
+
+  @Column(name = "top_features_json", columnDefinition = "TEXT")
+  private String topFeaturesJson;
+
+  @Column(name = "model_version", length = 32)
+  private String modelVersion;
+
+  @Column(name = "analyzed_at")
+  private LocalDateTime analyzedAt;
+
   public CopilotRecommendation() {
   }
 
@@ -154,6 +199,51 @@ public class CopilotRecommendation {
     this.decidedAt = timestamp;
   }
 
+  public void activateSimulated(String outcomeSummary) {
+    this.status = STATUS_ACTIVATED;
+    this.executionOutcome = outcomeSummary;
+  }
+
+  public void completeWithMeasuredImpact(BigDecimal actualImpactInr, String outcomeSummary) {
+    this.status = STATUS_COMPLETED;
+    this.actualMeasuredImpactInr = actualImpactInr;
+    this.executionOutcome = outcomeSummary;
+  }
+
+  public void failActivation(String failureNote) {
+    this.status = STATUS_FAILED;
+    this.executionOutcome = failureNote;
+  }
+
+  public void enrichMlAnalysis(
+      String mlSegment,
+      String opportunityType,
+      boolean anomalyDetected,
+      double anomalyScore,
+      double confidenceScore,
+      BigDecimal projected30dVolumeInr,
+      BigDecimal forecastLowerInr,
+      BigDecimal forecastUpperInr,
+      String observedFactsJson,
+      String possibleExplanationsJson,
+      String topFeaturesJson,
+      String modelVersion,
+      LocalDateTime analyzedAt) {
+    this.mlSegment = mlSegment;
+    this.opportunityType = opportunityType;
+    this.anomalyDetected = anomalyDetected;
+    this.anomalyScore = anomalyScore;
+    this.confidenceScore = confidenceScore;
+    this.projected30dVolumeInr = projected30dVolumeInr;
+    this.forecastLowerInr = forecastLowerInr;
+    this.forecastUpperInr = forecastUpperInr;
+    this.observedFactsJson = observedFactsJson;
+    this.possibleExplanationsJson = possibleExplanationsJson;
+    this.topFeaturesJson = topFeaturesJson;
+    this.modelVersion = modelVersion;
+    this.analyzedAt = analyzedAt;
+  }
+
   public Long getId() { return id; }
   public String getMerchantId() { return merchantId; }
   public String getOwnerSub() { return ownerSub; }
@@ -177,4 +267,18 @@ public class CopilotRecommendation {
   public String getExecutionOutcome() { return executionOutcome; }
   public LocalDateTime getCreatedAt() { return createdAt; }
   public LocalDateTime getDecidedAt() { return decidedAt; }
+  public String getMlSegment() { return mlSegment; }
+  public String getOpportunityType() { return opportunityType; }
+  public boolean isAnomalyDetected() { return anomalyDetected; }
+  public double getAnomalyScore() { return anomalyScore; }
+  public double getConfidenceScore() { return confidenceScore; }
+  public BigDecimal getProjected30dVolumeInr() { return projected30dVolumeInr; }
+  public BigDecimal getForecastLowerInr() { return forecastLowerInr; }
+  public BigDecimal getForecastUpperInr() { return forecastUpperInr; }
+  public BigDecimal getActualMeasuredImpactInr() { return actualMeasuredImpactInr; }
+  public String getObservedFactsJson() { return observedFactsJson; }
+  public String getPossibleExplanationsJson() { return possibleExplanationsJson; }
+  public String getTopFeaturesJson() { return topFeaturesJson; }
+  public String getModelVersion() { return modelVersion; }
+  public LocalDateTime getAnalyzedAt() { return analyzedAt; }
 }

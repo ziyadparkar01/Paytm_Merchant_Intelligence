@@ -21,7 +21,8 @@ let salesChart;
 let mixChart;
 let searchTimer;
 let latestReconciliation = null;
-let liveEventSource = null;
+let latestWorkspaceSnapshot = null;
+let livePollTimer = null;
 let autoSwitchedFromDemo = false;
 let aiChatHistory = [];
 const renderedTablesRegistry = new Map();
@@ -117,13 +118,13 @@ function applyUserProfile(user) {
 }
 
 function closeLiveStream() {
-  if (liveEventSource) {
-    liveEventSource.close();
-    liveEventSource = null;
+  if (livePollTimer) {
+    clearInterval(livePollTimer);
+    livePollTimer = null;
   }
   const badge = document.getElementById("liveStreamBadge");
   if (badge) {
-    badge.textContent = "LIVE STREAM: OFF";
+    badge.textContent = "LIVE SYNC: OFF";
     badge.className = "badge badge-neutral";
   }
 }
@@ -148,38 +149,15 @@ function prependLiveFeedItem(tx) {
 
 function startLiveStream() {
   closeLiveStream();
-  const token = state.session?.token;
-  if (!token || typeof EventSource === "undefined") {
+  if (!state.session?.token) {
     return;
   }
-
-  const badge = document.getElementById("liveStreamBadge");
-  const url = `${API_BASE}/payments/stream?token=${encodeURIComponent(token)}`;
-  liveEventSource = new EventSource(url);
-
-  liveEventSource.addEventListener("connected", () => {
-    if (badge) {
-      badge.textContent = "LIVE STREAM: ON";
-      badge.className = "badge badge-success";
+  // Poll using authenticated Authorization headers rather than query-string JWTs.
+  livePollTimer = setInterval(() => {
+    if (state.session?.token && document.visibilityState === "visible") {
+      loadCopilotJourney();
     }
-  });
-
-  liveEventSource.addEventListener("payment", async (event) => {
-    try {
-      const tx = JSON.parse(event.data);
-      prependLiveFeedItem(tx);
-      await loadDashboard();
-    } catch {
-      // Ignore malformed SSE frame
-    }
-  });
-
-  liveEventSource.onerror = () => {
-    if (badge) {
-      badge.textContent = "LIVE STREAM: RECONNECTING";
-      badge.className = "badge badge-pending";
-    }
-  };
+  }, 30000);
 }
 
 function showLoginGate() {
@@ -717,14 +695,17 @@ function renderReconciliation(recon) {
 
 async function loadCopilotJourney() {
   try {
-    const [consent, copilotStatus, recommendations] = await Promise.all([
+    const [consent, copilotStatus, recommendations, modelInfo] = await Promise.all([
       apiRequest("/consent"),
       apiRequest("/copilot/status"),
       apiRequest("/copilot/recommendations"),
+      apiRequest("/copilot/model-info").catch(() => null),
     ]);
     renderConsentCard(consent);
     renderCopilotStatus(consent, copilotStatus, recommendations);
+    renderMerchantOverviewStrip(copilotStatus, latestWorkspaceSnapshot);
     renderCopilotRecommendations(recommendations, copilotStatus);
+    renderTransparencyPanel(modelInfo, recommendations?.[0] || null);
     updateJourneyStepper(consent, copilotStatus, recommendations);
   } catch (err) {
     const msgEl = document.getElementById("copilotStatusMsg");
@@ -732,6 +713,129 @@ async function loadCopilotJourney() {
       msgEl.textContent = `Could not load Copilot state: ${err.message}`;
     }
   }
+}
+
+function renderMerchantOverviewStrip(copilotStatus, snapshot) {
+  const card = document.getElementById("copilotMerchantOverview");
+  const grid = document.getElementById("copilotOverviewGrid");
+  const healthBadge = document.getElementById("overviewHealthBadge");
+  if (!card || !grid) return;
+
+  const totalTx = Number(copilotStatus?.merchantCollectionCount || snapshot?.dashboard?.totalTransactions || 0);
+  if (totalTx === 0 || !snapshot?.dashboard) {
+    card.classList.add("hidden");
+    return;
+  }
+
+  card.classList.remove("hidden");
+  const dash = snapshot.dashboard;
+  const insights = snapshot.insights;
+  const recon = snapshot.reconciliation;
+  const totalValue = Number(dash.totalTransactionValue || 0);
+  const successTx = Math.max(1, Number(dash.successfulTransactions || totalTx));
+  const avgTicket = totalValue / successTx;
+  const upiVal = Number(insights?.paymentMethodTotals?.UPI || 0);
+  const upiSharePct = totalValue > 0 ? ((upiVal / totalValue) * 100).toFixed(1) : "0.0";
+  const failRatePct = (100 - Number(dash.successRate || 0)).toFixed(1);
+  const pendingAmt = Number(recon?.pendingSettlementAmount || 0);
+
+  if (healthBadge) {
+    healthBadge.textContent = Number(failRatePct) > 8 ? "ELEVATED FRICTION" : "ACTIVE WORKSPACE";
+    healthBadge.className = Number(failRatePct) > 8 ? "badge badge-pending" : "badge badge-success";
+  }
+
+  grid.innerHTML = `
+    <div class="copilot-kpi">
+      <small>Digital Volume</small>
+      <strong>${formatCurrency(totalValue)}</strong>
+      <small>${totalTx} uploaded txns &middot; UPI ${upiSharePct}%</small>
+    </div>
+    <div class="copilot-kpi">
+      <small>Average Ticket</small>
+      <strong>${formatCurrency(avgTicket)}</strong>
+      <small>Top rail: ${escapeHtml(insights?.topPaymentMethod || "UPI")}</small>
+    </div>
+    <div class="copilot-kpi">
+      <small>Failure + Drop Rate</small>
+      <strong>${failRatePct}%</strong>
+      <small>${dash.failedTransactions} failed transactions</small>
+    </div>
+    <div class="copilot-kpi">
+      <small>Pending Settlement</small>
+      <strong>${formatCurrency(pendingAmt)}</strong>
+      <small>${recon?.pendingCount || 0} pending &middot; ${recon?.discrepancyCount || 0} flagged</small>
+    </div>
+  `;
+}
+
+function renderTransparencyPanel(modelInfo, latestRec) {
+  const cardBadge = document.getElementById("modelTransparencyBadge");
+  const body = document.getElementById("copilotTransparencyBody");
+  if (!body) return;
+
+  if (!modelInfo) {
+    if (cardBadge) {
+      cardBadge.textContent = "UNAVAILABLE";
+      cardBadge.className = "badge badge-failed";
+    }
+    body.innerHTML = `<div class="muted">Could not fetch ML model provenance metadata.</div>`;
+    return;
+  }
+
+  const ready = Boolean(modelInfo.ready);
+  const manifest = modelInfo.manifest;
+  if (cardBadge) {
+    cardBadge.textContent = ready
+      ? `MODEL READY · v${manifest?.modelVersion || "1.0.0"}`
+      : `MODEL ${modelInfo.status || "MISSING"}`;
+    cardBadge.className = ready ? "badge badge-success" : "badge badge-failed";
+  }
+
+  if (!ready || !manifest) {
+    body.innerHTML = `
+      <div class="copilot-placeholder" style="border-color:#fca5a5;color:#991b1b;background:#fef2f2;">
+        <strong>Central Java ML Artifact Unavailable (${escapeHtml(modelInfo.status)})</strong><br>
+        ${escapeHtml(modelInfo.error || "Missing or corrupt Tribuo bundle.")} Core opportunity detection fails explicitly with HTTP 503.
+      </div>`;
+    return;
+  }
+
+  const ev = manifest.evaluation || {};
+  const topDriverHtml = latestRec?.topFeatures && Object.keys(latestRec.topFeatures).length
+    ? Object.entries(latestRec.topFeatures)
+        .map(([k, v]) => `<span class="badge badge-neutral" style="margin-right:6px;">${escapeHtml(k)}: z=${v >= 0 ? "+" : ""}${v}</span>`)
+        .join("")
+    : `<span class="muted">Run AI Analysis above to inspect workspace-specific z-score feature drivers.</span>`;
+
+  body.innerHTML = `
+    <div class="transparency-grid">
+      <div class="copilot-kpi">
+        <small>Model Bundle</small>
+        <strong style="font-size:14px;">${escapeHtml(manifest.modelName)}</strong>
+        <small>v${escapeHtml(manifest.modelVersion)} &middot; Tribuo 4.3.2</small>
+      </div>
+      <div class="copilot-kpi">
+        <small>Synthetic 80/20 Split</small>
+        <strong style="font-size:14px;">${manifest.trainSampleCount} / ${manifest.testSampleCount}</strong>
+        <small>${escapeHtml(manifest.datasetOrigin)} (${manifest.totalSyntheticSamples} total)</small>
+      </div>
+      <div class="copilot-kpi">
+        <small>Synthetic Test Classifier / SVM</small>
+        <strong style="font-size:14px;">${(Number(ev.classifierAccuracy || 0) * 100).toFixed(1)}% Acc &middot; ${(Number(ev.anomalyF1 || 0) * 100).toFixed(1)}% SVM F1</strong>
+        <small>K-Means Silhouette ${ev.kmeansSilhouette} &middot; Trend R² ${ev.trendR2}</small>
+      </div>
+      <div class="copilot-kpi">
+        <small>Last Analyzed</small>
+        <strong style="font-size:14px;">${latestRec?.analyzedAt ? new Date(latestRec.analyzedAt).toLocaleString() : "Not run yet"}</strong>
+        <small>${latestRec ? `Confidence: ${(Number(latestRec.confidenceScore || 0) * 100).toFixed(1)}%` : "Awaiting run"}</small>
+      </div>
+    </div>
+    <div style="margin-bottom:8px;">
+      <small class="muted" style="display:block;margin-bottom:4px;">Top Feature Drivers (Standardized Z-Scores)</small>
+      ${topDriverHtml}
+    </div>
+    <small class="muted">${escapeHtml(manifest.evaluationDisclaimer || "")}</small>
+  `;
 }
 
 function updateJourneyStepper(consent, copilotStatus, recommendations) {
@@ -846,11 +950,11 @@ function renderCopilotRecommendations(recommendations, status) {
     outcomeCard?.classList.add("hidden");
     const offlineBanner = !status?.aiCoreConfigured
       ? `<div class="copilot-placeholder" style="border-color:#fca5a5;color:#991b1b;background:#fef2f2;">
-          <strong>AI Core Offline (LLM_API_KEY not configured)</strong><br>
-          Detection, explanation, and recommendations require a live LLM engine and refuse to run with hardcoded fallback rules.
+          <strong>Central Java ML Models Unavailable (${escapeHtml(status?.modelStatus || "OFFLINE")})</strong><br>
+          ${escapeHtml(status?.modelError || "Serialized Tribuo model bundle is missing or corrupt.")} AI inference fails explicitly with HTTP 503 and refuses hardcoded fallback rules.
         </div>`
       : `<div class="copilot-placeholder">
-          Grant DPDP consent, upload merchant transactions, and click <strong>Run AI Risk Detection</strong> to analyze &gt;&#8377;2,000 cash-flight risk.
+          Grant DPDP consent, upload merchant transactions, and click <strong>Run AI Analysis</strong> to run Tribuo ML segmentation, anomaly detection, 30-day trend forecasting, and compliant action recommendation.
         </div>`;
     resultEl.innerHTML = offlineBanner;
     return;
@@ -861,41 +965,63 @@ function renderCopilotRecommendations(recommendations, status) {
     ? '<span class="badge badge-failed">&gt; &#8377;1L/MO ELIGIBLE</span>'
     : '<span class="badge badge-success">&lt; &#8377;1L/MO EXEMPT</span>';
   const riskClass = rec.riskLevel === "HIGH" ? "badge-failed" : (rec.riskLevel === "MEDIUM" ? "badge-pending" : "badge-success");
+  const anomalyBadge = rec.anomalyDetected
+    ? `<span class="badge badge-failed">ANOMALOUS (SVM ${Number(rec.anomalyScore || 0).toFixed(2)})</span>`
+    : `<span class="badge badge-success">EXPECTED PROFILE</span>`;
+
   const approvalButtons = rec.status === "PENDING_APPROVAL"
     ? `<div class="copilot-approval-bar">
-        <button id="approveCopilotBtn" class="btn-primary-sm" type="button">Approve &amp; Activate Action</button>
+        <button id="approveCopilotBtn" class="btn-primary-sm" type="button">Approve Action</button>
         <button id="rejectCopilotBtn" class="btn-danger-outline" type="button">Decline Action</button>
       </div>`
-    : `<div class="copilot-approval-bar"><span class="badge badge-neutral">STATUS: ${escapeHtml(rec.status)}</span></div>`;
+    : rec.status === "APPROVED"
+      ? `<div class="copilot-approval-bar">
+          <span class="badge badge-success">APPROVED BY MERCHANT</span>
+          <button id="activateCopilotBtn" class="btn-primary-sm" type="button">Simulate Activation / Measure Impact</button>
+        </div>`
+      : `<div class="copilot-approval-bar"><span class="badge badge-neutral">STATUS: ${escapeHtml(rec.status)}</span></div>`;
+
+  const observedHtml = (rec.observedFacts && rec.observedFacts.length)
+    ? `<ul>${rec.observedFacts.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
+    : `<p>${escapeHtml(rec.whyExplanation)}</p>`;
+
+  const possibleHtml = (rec.possibleExplanations && rec.possibleExplanations.length)
+    ? `<ul>${rec.possibleExplanations.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
+    : `<p class="muted">Review top standardized feature drivers in the Transparency panel below.</p>`;
 
   resultEl.innerHTML = `
     <div class="copilot-metrics">
       <div class="copilot-kpi">
-        <small>Monthly UPI Run-Rate</small>
+        <small>ML Segment &amp; Opportunity</small>
+        <strong style="font-size:15px;">${escapeHtml(rec.opportunityType || rec.recommendedAction)}</strong>
+        <small>${escapeHtml(rec.mlSegment || "CLASSIFIED")} &middot; ${(Number(rec.confidenceScore || 0) * 100).toFixed(1)}% conf</small>
+      </div>
+      <div class="copilot-kpi">
+        <small>One-Class SVM Anomaly</small>
+        <strong style="font-size:15px;">${escapeHtml(rec.riskLevel)} RISK</strong>
+        ${anomalyBadge}
+      </div>
+      <div class="copilot-kpi">
+        <small>30-Day Trend Forecast</small>
+        <strong>${formatCurrency(rec.projected30dVolumeInr || rec.monthlyUpiVolume)}</strong>
+        <small>Band: ${formatCurrency(rec.forecastLowerInr || 0)} &ndash; ${formatCurrency(rec.forecastUpperInr || 0)}</small>
+      </div>
+      <div class="copilot-kpi">
+        <small>Monthly UPI / Policy Check</small>
         <strong>${formatCurrency(rec.monthlyUpiVolume)}</strong>
         ${eligBadge}
       </div>
-      <div class="copilot-kpi">
-        <small>Large UPI Bucket (&gt;&#8377;2,000)</small>
-        <strong>${formatCurrency(rec.largeUpiVolume)}</strong>
-        <small>${rec.largeUpiCount} transactions</small>
-      </div>
-      <div class="copilot-kpi">
-        <small>AI-Detected At-Risk Payments</small>
-        <strong>${formatCurrency(rec.atRiskVolume)}</strong>
-        <small>${rec.atRiskCount} txns &middot; <span class="badge ${riskClass}">${escapeHtml(rec.riskLevel)} RISK</span></small>
-      </div>
-      <div class="copilot-kpi">
-        <small>Scenario MDR (@0.30%)</small>
-        <strong>${formatCurrency(rec.projectedMdrCost, 2)}</strong>
-        <small>Announced scenario, not live</small>
-      </div>
     </div>
 
-    <div class="copilot-explain-box">
-      <h4>Why These Payments Are At Risk (${escapeHtml(rec.modelUsed)})</h4>
-      <p>${escapeHtml(rec.whyExplanation)}</p>
-      <small class="muted" style="display:block;margin-top:6px;">${escapeHtml(rec.scenarioNote || "")}</small>
+    <div class="explain-split">
+      <div class="copilot-explain-box" style="margin-bottom:0;">
+        <h4>Observed Facts (From Uploaded Ledger)</h4>
+        ${observedHtml}
+      </div>
+      <div class="copilot-explain-box" style="margin-bottom:0;border-left-color:#d97706;">
+        <h4>Possible Explanations (Hypotheses &amp; Uncertainty)</h4>
+        ${possibleHtml}
+      </div>
     </div>
 
     <div class="copilot-action-card">
@@ -905,23 +1031,39 @@ function renderCopilotRecommendations(recommendations, status) {
       </div>
       <h4>${escapeHtml(rec.actionTitle)}</h4>
       <p>${escapeHtml(rec.actionRationale)}</p>
-      <p style="margin-top:8px;"><strong>Expected Impact:</strong> ${escapeHtml(rec.merchantBenefitSummary)} (Est. retained digital volume: <strong>${formatCurrency(rec.projectedRetainedMonthlyInr)}/mo</strong>)</p>
+      <p style="margin-top:8px;"><strong>Assumptions &amp; Limitations:</strong> ${escapeHtml(rec.simulationNotice || "")} ${escapeHtml(rec.scenarioNote || "")}</p>
       ${approvalButtons}
     </div>`;
 
   document.getElementById("approveCopilotBtn")?.addEventListener("click", () => handleCopilotDecision(rec.id, "approve"));
   document.getElementById("rejectCopilotBtn")?.addEventListener("click", () => handleCopilotDecision(rec.id, "reject"));
+  document.getElementById("activateCopilotBtn")?.addEventListener("click", () => handleCopilotDecision(rec.id, "activate"));
 
   if (rec.status !== "PENDING_APPROVAL") {
     outcomeCard?.classList.remove("hidden");
     if (outcomeBadge) {
-      outcomeBadge.textContent = rec.status === "APPROVED" ? "ACTION ACTIVATED" : "DECLINED";
-      outcomeBadge.className = rec.status === "APPROVED" ? "badge badge-success" : "badge badge-failed";
+      outcomeBadge.textContent = rec.status;
+      outcomeBadge.className = rec.status === "REJECTED" || rec.status === "FAILED" ? "badge badge-failed" : "badge badge-success";
     }
     const decidedWhen = rec.decidedAt ? new Date(rec.decidedAt).toLocaleString() : "";
+    const actualImpactHtml = rec.actualMeasuredImpactInr !== null && rec.actualMeasuredImpactInr !== undefined
+      ? `<strong>${formatCurrency(rec.actualMeasuredImpactInr)}</strong><small>Measured on post-approval successful transactions</small>`
+      : `<strong style="color:#64748b;font-size:15px;">Pending post-approval batch</strong><small>Upload a newer CSV after approval and click Simulate Activation to measure real delta.</small>`;
+
     if (outcomeBody) {
       outcomeBody.innerHTML = `
-        <div class="copilot-explain-box" style="margin-bottom:0;border-left-color:${rec.status === "APPROVED" ? "#16a34a" : "#dc2626"};">
+        <div class="impact-split">
+          <div class="copilot-kpi">
+            <small>Projected Monthly Impact (Model Estimate, Not Guaranteed)</small>
+            <strong>${formatCurrency(rec.projectedRetainedMonthlyInr)}/mo</strong>
+            <small>${escapeHtml(rec.merchantBenefitSummary)}</small>
+          </div>
+          <div class="copilot-kpi">
+            <small>Actual Measured Impact (Verified Ledger Delta)</small>
+            ${actualImpactHtml}
+          </div>
+        </div>
+        <div class="copilot-explain-box" style="margin-top:12px;margin-bottom:0;border-left-color:${rec.status === "REJECTED" ? "#dc2626" : "#16a34a"};">
           <h4>${escapeHtml(actionDisplayName(rec.recommendedAction))} &mdash; ${escapeHtml(rec.status)}</h4>
           <p>${escapeHtml(rec.executionOutcome || "")}</p>
           <small class="muted" style="display:block;margin-top:6px;">Merchant decision timestamp: ${escapeHtml(decidedWhen)} &middot; Model: ${escapeHtml(rec.modelUsed)}</small>
@@ -1002,6 +1144,11 @@ async function handleCopilotDecision(recId, action) {
 async function handleCsvUpload() {
   const fileInput = document.getElementById("csvFileInput");
   const statusEl = document.getElementById("csvStatusMsg");
+  const errorListEl = document.getElementById("csvErrorList");
+  if (errorListEl) {
+    errorListEl.classList.add("hidden");
+    errorListEl.innerHTML = "";
+  }
   if (!fileInput.files || fileInput.files.length === 0) {
     statusEl.textContent = "Please choose a .csv or .pdf statement first.";
     return;
@@ -1016,11 +1163,18 @@ async function handleCsvUpload() {
       method: "POST",
       body: formData,
     });
-    statusEl.textContent = result.message;
+    const sourceTag = result.normalizedSource ? ` [${result.normalizedSource}]` : "";
+    statusEl.textContent = `${result.message}${sourceTag}`;
+    if (errorListEl && result.rejectedCount > 0 && Array.isArray(result.rowErrors) && result.rowErrors.length) {
+      errorListEl.classList.remove("hidden");
+      errorListEl.innerHTML = `<strong>Skipped ${result.rejectedCount} invalid row(s):</strong><ul style="margin:4px 0 0;padding-left:18px;">`
+        + result.rowErrors.map((err) => `<li>${escapeHtml(err)}</li>`).join("")
+        + `</ul>`;
+    }
     fileInput.value = "";
     const fileLabel = document.getElementById("csvFileLabel");
     if (fileLabel) {
-      fileLabel.textContent = "No file selected · .csv (up to 500 rows) or .pdf (up to 2,000 rows)";
+      fileLabel.textContent = "No file selected · .csv or .pdf (up to 2,000 rows, max 10 MB)";
     }
     await loadDashboard();
   } catch (err) {
@@ -1037,6 +1191,7 @@ async function loadDashboard() {
       apiRequest("/analytics/smart"),
       apiRequest("/reconciliation"),
     ]);
+    latestWorkspaceSnapshot = { dashboard, insights, reconciliation };
 
     document.getElementById("totalValue").textContent = formatCurrency(dashboard.totalTransactionValue);
     document.getElementById("totalCount").textContent = dashboard.totalTransactions;
@@ -1335,7 +1490,7 @@ const csvFileLabelEl = document.getElementById("csvFileLabel");
 function updateSelectedCsvLabel(file) {
   if (!csvFileLabelEl) return;
   if (!file) {
-    csvFileLabelEl.textContent = "No file selected · .csv (up to 500 rows) or .pdf (up to 2,000 rows)";
+    csvFileLabelEl.textContent = "No file selected · .csv or .pdf (up to 2,000 rows, max 10 MB)";
     return;
   }
   const kb = Math.max(1, Math.round(file.size / 1024));

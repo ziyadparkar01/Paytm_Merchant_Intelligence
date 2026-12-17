@@ -142,32 +142,44 @@
           <div id="csvDropzone" class="csv-box">
             <label for="csvFileInput" class="csv-drop-hint">
               <span class="csv-drop-title">Click to choose a .csv or .pdf statement, or drag &amp; drop</span>
-              <span id="csvFileLabel" class="muted">No file selected &middot; .csv (up to 500 rows) or .pdf (up to 2,000 rows)</span>
+              <span id="csvFileLabel" class="muted">No file selected &middot; .csv or .pdf (up to 2,000 rows, max 10 MB)</span>
             </label>
             <input id="csvFileInput" type="file" accept=".pdf,.csv,application/pdf,text/csv" class="hidden">
             <div class="csv-controls">
               <button id="uploadCsvBtn" class="btn-primary-sm" type="button">Upload Transactions</button>
             </div>
             <div id="csvStatusMsg" class="muted" style="margin-top:8px;"></div>
+            <div id="csvErrorList" class="csv-error-list hidden"></div>
           </div>
         </section>
       </div>
 
+      <section class="panel hidden" id="copilotMerchantOverview">
+        <div class="panel-head">
+          <div>
+            <small>A &middot; MERCHANT OVERVIEW</small>
+            <h3>Workspace Telemetry Summary</h3>
+          </div>
+          <span id="overviewHealthBadge" class="badge badge-neutral">LEDGER READY</span>
+        </div>
+        <div class="copilot-metrics" id="copilotOverviewGrid"></div>
+      </section>
+
       <section class="panel" id="copilotAnalysisCard">
         <div class="panel-head">
           <div>
-            <small>STEP 3 &amp; 4 &middot; MANDATORY AI CORE &amp; HUMAN APPROVAL</small>
-            <h3>Large-Ticket Cash-Flight Risk &amp; Recommended Action</h3>
+            <small>B, C &amp; D &middot; MANDATORY JAVA ML CORE &amp; HUMAN APPROVAL</small>
+            <h3>AI Opportunity, Explanation &amp; Recommended Action</h3>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <span id="copilotAiBadge" class="badge badge-neutral">AI MODEL: —</span>
-            <button id="runCopilotBtn" class="btn-primary-sm" type="button">Run AI Risk Detection</button>
+            <button id="runCopilotBtn" class="btn-primary-sm" type="button">Run AI Analysis</button>
           </div>
         </div>
         <div id="copilotStatusMsg" class="muted" style="margin-bottom:12px;"></div>
         <div id="copilotResultBody">
           <div class="copilot-placeholder">
-            Grant DPDP consent, upload merchant transactions, and run AI Risk Detection to inspect &gt;&#8377;2,000 payments at risk, understand why, and approve or decline a single compliant action.
+            Grant DPDP consent, upload merchant transactions, and run AI Analysis to compute ML segmentation, anomaly score, 30-day trend forecast, observed vs hypothesized explanation, and a single compliant action for your approval.
           </div>
         </div>
       </section>
@@ -175,12 +187,25 @@
       <section class="panel hidden" id="copilotOutcomeCard">
         <div class="panel-head">
           <div>
-            <small>STEP 5 &middot; EXECUTION RESULT &amp; AUDIT LOG</small>
-            <h3>Approved Copilot Outcome</h3>
+            <small>E &middot; IMPACT TRACKING (PROJECTED VS ACTUAL)</small>
+            <h3>Decision &amp; Outcome Audit Log</h3>
           </div>
-          <span id="copilotOutcomeBadge" class="badge badge-success">ACTIVATED</span>
+          <span id="copilotOutcomeBadge" class="badge badge-success">APPROVED</span>
         </div>
         <div id="copilotOutcomeBody"></div>
+      </section>
+
+      <section class="panel" id="copilotTransparencyCard">
+        <div class="panel-head">
+          <div>
+            <small>F &middot; AI TRANSPARENCY &amp; MODEL GOVERNANCE</small>
+            <h3>Tribuo ML Model Provenance &amp; Evaluation</h3>
+          </div>
+          <span id="modelTransparencyBadge" class="badge badge-neutral">CHECKING MODEL...</span>
+        </div>
+        <div id="copilotTransparencyBody">
+          <div class="muted">Loading serialized ML manifest and evaluation metrics...</div>
+        </div>
       </section>
     </div>
 

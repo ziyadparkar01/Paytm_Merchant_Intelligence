@@ -1,0 +1,51 @@
+{
+  "modelName" : "PaytmMerchantGrowthCopilot-TribuoEnsemble",
+  "modelVersion" : "1.0.0",
+  "framework" : "Oracle Tribuo 4.3.2 (KMeans + OneClassSVM + LogMulticlassSGD + LinearRegressionSGD)",
+  "trainedAtIso" : "2026-12-17T18:21:01.874261Z",
+  "datasetOrigin" : "SYNTHETIC_GENERATOR_V1",
+  "datasetPath" : "classpath:ml/synthetic_merchant_training.csv",
+  "evaluationDisclaimer" : "All metrics measured strictly on an 80/20 held-out split of synthetic anonymized feature vectors (480 total). Not evaluated on live Paytm production data.",
+  "totalSyntheticSamples" : 480,
+  "trainSampleCount" : 384,
+  "testSampleCount" : 96,
+  "trendResidualStdInr" : 8667.29,
+  "scaler" : {
+    "featureNames" : [ "total_volume_inr", "monthly_digital_volume_inr", "upi_volume_inr", "upi_count_share", "upi_value_share", "card_other_share", "avg_ticket_inr", "median_ticket_inr", "high_ticket_over_2k_count", "high_ticket_over_2k_share", "failed_share", "cancelled_abandoned_share", "recent_growth_rate", "avg_settlement_delay_hours", "pending_settlement_inr", "repeat_customer_frequency" ],
+    "means" : [ 96333.38821510416, 92936.61000885423, 54762.834669270866, 0.6535731770833332, 0.5765710937499994, 0.34642682291666677, 1591.2595507812505, 1215.421300260416, 12.763020833333334, 0.2087322916666667, 0.05552395833333331, 0.0350666666666666, 0.010195833333333319, 33.57190937499999, 17979.95503489584, 0.3903947916666666 ],
+    "stds" : [ 48396.415177476665, 46972.05729340135, 31791.71030645586, 0.17854977884422826, 0.19675071082795034, 0.17854977884422824, 1347.5025182107347, 1030.6110747389212, 9.541771500856953, 0.17872925826325017, 0.03841965302417844, 0.026176268142897852, 0.13594365650171236, 16.005468407894536, 18778.187403945474, 0.1655009872955141 ]
+  },
+  "clusterSegmentMap" : {
+    "0" : "HIGH_TICKET_AT_RISK",
+    "1" : "SETTLEMENT_STRAINED",
+    "3" : "HEALTHY_UPI_CORE",
+    "2" : "MIXED_METHOD_GROWTH"
+  },
+  "opportunityClasses" : [ "HIGH_TICKET_RETENTION", "SETTLEMENT_RECONCILIATION_OPT", "UPI_GROWTH_ENGAGEMENT", "STABLE_HEALTHY_ACCEPTANCE" ],
+  "evaluation" : {
+    "kmeansInertia" : 781.9545,
+    "kmeansSilhouette" : 0.2847,
+    "testClusterDistribution" : {
+      "HIGH_TICKET_AT_RISK" : 16,
+      "SETTLEMENT_STRAINED" : 11,
+      "MIXED_METHOD_GROWTH" : 44,
+      "HEALTHY_UPI_CORE" : 25
+    },
+    "anomalyPrecision" : 0.8333,
+    "anomalyRecall" : 0.8889,
+    "anomalyF1" : 0.8602,
+    "anomalyFalsePositiveRate" : 0.1569,
+    "classifierAccuracy" : 0.9792,
+    "classifierMacroF1" : 0.9791,
+    "classifierWeightedF1" : 0.9792,
+    "classifierPerClassF1" : {
+      "HIGH_TICKET_RETENTION" : 0.9565,
+      "SETTLEMENT_RECONCILIATION_OPT" : 0.96,
+      "UPI_GROWTH_ENGAGEMENT" : 1.0,
+      "STABLE_HEALTHY_ACCEPTANCE" : 1.0
+    },
+    "trendRmseInr" : 8667.29,
+    "trendMaeInr" : 6859.57,
+    "trendR2" : 0.9604
+  }
+}

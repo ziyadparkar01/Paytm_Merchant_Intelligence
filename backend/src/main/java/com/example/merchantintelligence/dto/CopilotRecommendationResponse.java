@@ -1,12 +1,16 @@
 package com.example.merchantintelligence.dto;
 
 import com.example.merchantintelligence.model.CopilotRecommendation;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 
 /**
- * API payload representing an AI Copilot risk detection, explanation, single recommended action,
- * and post-approval execution outcome.
+ * API payload representing an ML-detected merchant growth opportunity, observed-vs-hypothesized
+ * explanation, single compliant recommended action, AI transparency metadata, and projected vs actual outcome.
  */
 public record CopilotRecommendationResponse(
     Long id,
@@ -31,10 +35,31 @@ public record CopilotRecommendationResponse(
     String status,
     String executionOutcome,
     LocalDateTime createdAt,
-    LocalDateTime decidedAt
+    LocalDateTime decidedAt,
+    String mlSegment,
+    String opportunityType,
+    boolean anomalyDetected,
+    double anomalyScore,
+    double confidenceScore,
+    BigDecimal projected30dVolumeInr,
+    BigDecimal forecastLowerInr,
+    BigDecimal forecastUpperInr,
+    BigDecimal actualMeasuredImpactInr,
+    List<String> observedFacts,
+    List<String> possibleExplanations,
+    Map<String, Double> topFeatures,
+    String modelVersion,
+    LocalDateTime analyzedAt,
+    String simulationNotice
 ) {
+
   public static final String MDR_SCENARIO_NOTE =
-      "Projected MDR impact reflects an announced policy scenario (@0.30% on UPI > ₹2,000 for shops > ₹1,00,000/month; not yet live).";
+      "Projected MDR impact reflects an announced policy scenario (@0.30% on UPI > ₹2,000 for merchants > ₹1,00,000/month; modeled estimate, not guaranteed).";
+
+  public static final String PROTOTYPE_SIMULATION_NOTICE =
+      "Approving or activating an action records your decision in the database and simulates enablement in this prototype; no live Paytm MID API is called.";
+
+  private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
   public static CopilotRecommendationResponse from(CopilotRecommendation entity) {
     return new CopilotRecommendationResponse(
@@ -60,7 +85,44 @@ public record CopilotRecommendationResponse(
         entity.getStatus(),
         entity.getExecutionOutcome(),
         entity.getCreatedAt(),
-        entity.getDecidedAt()
+        entity.getDecidedAt(),
+        entity.getMlSegment(),
+        entity.getOpportunityType(),
+        entity.isAnomalyDetected(),
+        entity.getAnomalyScore(),
+        entity.getConfidenceScore(),
+        entity.getProjected30dVolumeInr(),
+        entity.getForecastLowerInr(),
+        entity.getForecastUpperInr(),
+        entity.getActualMeasuredImpactInr(),
+        parseStringList(entity.getObservedFactsJson()),
+        parseStringList(entity.getPossibleExplanationsJson()),
+        parseDoubleMap(entity.getTopFeaturesJson()),
+        entity.getModelVersion() != null ? entity.getModelVersion() : "1.0.0",
+        entity.getAnalyzedAt() != null ? entity.getAnalyzedAt() : entity.getCreatedAt(),
+        PROTOTYPE_SIMULATION_NOTICE
     );
+  }
+
+  private static List<String> parseStringList(String json) {
+    if (json == null || json.isBlank()) {
+      return List.of();
+    }
+    try {
+      return JSON_MAPPER.readValue(json, new TypeReference<>() {});
+    } catch (Exception ex) {
+      return List.of();
+    }
+  }
+
+  private static Map<String, Double> parseDoubleMap(String json) {
+    if (json == null || json.isBlank()) {
+      return Map.of();
+    }
+    try {
+      return JSON_MAPPER.readValue(json, new TypeReference<>() {});
+    } catch (Exception ex) {
+      return Map.of();
+    }
   }
 }

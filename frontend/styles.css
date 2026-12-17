@@ -1820,3 +1820,51 @@ footer {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+.csv-error-list {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  color: #991b1b;
+  font-size: 12px;
+  text-align: left;
+  line-height: 1.45;
+}
+
+.explain-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.explain-split ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #243b53;
+}
+
+.impact-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.transparency-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 900px) {
+  .explain-split,
+  .impact-split,
+  .transparency-grid {
+    grid-template-columns: 1fr;
+  }
+}

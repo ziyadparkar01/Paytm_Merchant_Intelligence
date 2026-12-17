@@ -37,9 +37,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     String token = null;
     if (header != null && header.startsWith(BEARER_PREFIX)) {
       token = header.substring(BEARER_PREFIX.length());
-    } else if ("/api/payments/stream".equals(request.getRequestURI())) {
-      // Browser EventSource cannot send custom Authorization headers, so SSE uses ?token=
-      token = request.getParameter("token");
     }
 
     if (token != null && !token.isBlank()) {

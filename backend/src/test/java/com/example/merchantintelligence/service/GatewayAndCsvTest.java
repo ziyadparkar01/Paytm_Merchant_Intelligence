@@ -308,14 +308,17 @@ class GatewayAndCsvTest {
         .andExpect(jsonPath("$.fetchedCount").value(2))
         .andExpect(jsonPath("$.insertedCount").value(2));
 
-    // 10. Copilot stops cleanly with 503 when LLM_API_KEY is absent, and DELETE /api/consent erases workspace data
+    // 10. Copilot succeeds cleanly using the local Tribuo ML engine without LLM_API_KEY, and DELETE /api/consent erases workspace data
     mockMvc.perform(post("/api/copilot/analyze").header("Authorization", otherAuthHeader))
-        .andExpect(status().isServiceUnavailable());
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.modelUsed").value(org.hamcrest.Matchers.containsString("PaytmMerchantGrowthCopilot-TribuoEnsemble")))
+        .andExpect(jsonPath("$.observedFacts").isArray());
 
     mockMvc.perform(delete("/api/consent").header("Authorization", otherAuthHeader))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.revoked").value(true))
-        .andExpect(jsonPath("$.deletedTransactions").value(3));
+        .andExpect(jsonPath("$.deletedTransactions").value(3))
+        .andExpect(jsonPath("$.deletedRecommendations").value(1));
   }
 
   private byte[] createSampleGpayPdfBytes() throws Exception {
