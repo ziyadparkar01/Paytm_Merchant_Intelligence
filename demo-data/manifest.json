@@ -1,0 +1,85 @@
+{
+  "packVersion": "6.0.0",
+  "dataLabel": "SYNTHETIC_DEMONSTRATION_DATA",
+  "seed": "fixed-per-dataset",
+  "datasets": [
+    {
+      "key": "healthy_high_paytm",
+      "file": "merchants/healthy_high_paytm.csv",
+      "merchantName": "FreshBasket Kirana (Synthetic)",
+      "scenario": "Healthy High Paytm Share",
+      "dateRange": "2026-10-20 to 2026-11-15",
+      "txCount": 45,
+      "providerCoverage": "100%",
+      "focus": "Retention & NO_ACTION_REQUIRED"
+    },
+    {
+      "key": "high_volume_low_paytm",
+      "file": "merchants/high_volume_low_paytm.csv",
+      "merchantName": "SpiceRoute Bistro (Synthetic)",
+      "scenario": "High Volume / Low Paytm Share",
+      "dateRange": "2026-10-20 to 2026-11-15",
+      "txCount": 50,
+      "providerCoverage": "100%",
+      "focus": "Payment Share Growth"
+    },
+    {
+      "key": "unknown_provider",
+      "file": "merchants/unknown_provider.csv",
+      "merchantName": "StyleHub Apparel (Synthetic)",
+      "scenario": "Incomplete Provider Attribution",
+      "dateRange": "2026-10-20 to 2026-11-13",
+      "txCount": 40,
+      "providerCoverage": "25%",
+      "focus": "Coverage Gating & UNKNOWN Handling"
+    },
+    {
+      "key": "card_opportunity",
+      "file": "merchants/card_opportunity.csv",
+      "merchantName": "VoltTech Electronics (Synthetic)",
+      "scenario": "High Card & POS Opportunity",
+      "dateRange": "2026-10-20 to 2026-11-14",
+      "txCount": 44,
+      "providerCoverage": "100%",
+      "focus": "POS / Card Acceptance & MDR Simulation"
+    },
+    {
+      "key": "high_ticket_failure",
+      "file": "merchants/high_ticket_failure.csv",
+      "merchantName": "OakCraft Furniture (Synthetic)",
+      "scenario": "High-Ticket Checkout Failures",
+      "dateRange": "2026-10-20 to 2026-11-15",
+      "txCount": 48,
+      "providerCoverage": "100%",
+      "focus": "PG Super Router & Limit Failures"
+    },
+    {
+      "key": "settlement_delay",
+      "file": "merchants/settlement_delay.csv",
+      "merchantName": "CarePlus Pharmacy (Synthetic)",
+      "scenario": "Settlement Delays & Pending Hold",
+      "dateRange": "2026-10-20 to 2026-11-14",
+      "txCount": 42,
+      "providerCoverage": "100%",
+      "focus": "Settlement SLA & Reconciliation"
+    },
+    {
+      "key": "no_action_required",
+      "file": "merchants/no_action_required.csv",
+      "merchantName": "DailyDairy Essentials (Synthetic)",
+      "scenario": "100% Healthy Acceptance",
+      "dateRange": "2026-10-20 to 2026-11-14",
+      "txCount": 40,
+      "providerCoverage": "100%",
+      "focus": "NO_ACTION_REQUIRED Benchmark"
+    }
+  ],
+  "interventions": [
+    "interventions/improvement_before.csv",
+    "interventions/improvement_after.csv",
+    "interventions/deterioration_before.csv",
+    "interventions/deterioration_after.csv",
+    "interventions/insufficient_data_after.csv"
+  ],
+  "commercialRateCard": "commercial/mdr_illustrative_rate_card.csv"
+}
