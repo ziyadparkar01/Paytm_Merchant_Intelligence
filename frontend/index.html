@@ -95,32 +95,6 @@
     </header>
 
     <div class="view-section active-view" data-view="copilot">
-      <section class="panel" id="demoScenarioBar" style="margin-bottom:16px;">
-        <div class="panel-head" style="margin-bottom:10px;">
-          <div>
-            <small>SYNTHETIC DEMO SCENARIOS</small>
-            <h3>Test Scenarios &amp; PDF Report</h3>
-          </div>
-          <span class="badge badge-neutral">SYNTHETIC MODE</span>
-        </div>
-        <div class="demo-bar-controls">
-          <select id="demoScenarioSelect" aria-label="Select synthetic merchant scenario">
-            <option value="">Choose a merchant scenario...</option>
-          </select>
-          <button id="loadDemoScenarioBtn" class="btn-primary-sm" type="button">Load Scenario Data</button>
-          <button id="downloadPostDemoCsvBtn" class="btn-secondary hidden" type="button">Download Post-Intervention CSV</button>
-          <button id="exportReportBtn" class="btn-secondary" type="button">Export Action &amp; Impact PDF</button>
-        </div>
-        <div class="demo-scenario-meta">
-          <div class="demo-scenario-meta-head">
-            <strong id="demoSelectedMerchantName">No scenario selected</strong>
-            <span id="demoScenarioCategory" class="badge badge-info">Synthetic Profile</span>
-          </div>
-          <p id="demoScenarioDesc" class="muted">Pick a synthetic profile to load sample ledger data and inspect Copilot insights.</p>
-        </div>
-        <div id="demoScenarioStatus" class="muted" style="margin-top:6px;" role="status" aria-live="polite"></div>
-      </section>
-
       <div class="journey-stepper" id="journeyStepper">
         <div class="workflow-stage" data-stage="1">
           <div class="workflow-stage-head"><span class="stage-kicker">STAGE 1</span><strong>Understand</strong></div>
@@ -274,7 +248,8 @@
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <span id="copilotAiBadge" class="badge badge-neutral">ENGINE: —</span>
-            <button id="runCopilotBtn" class="btn-primary-sm" type="button">Analyze Business &amp; Recommend</button>
+            <button id="exportReportBtn" class="btn-secondary" type="button" data-i18n="export_pdf_btn">Export Action &amp; Impact PDF</button>
+            <button id="runCopilotBtn" class="btn-primary-sm" type="button" data-i18n="analyze_btn">Analyze Business &amp; Recommend</button>
           </div>
         </div>
         <div id="copilotStatusMsg" class="muted" style="margin-bottom:12px;"></div>

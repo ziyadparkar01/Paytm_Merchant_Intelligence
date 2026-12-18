@@ -2663,6 +2663,9 @@ function renderDemoScenarioBar(scenarios, consent) {
   const select = document.getElementById("demoScenarioSelect");
   const loadBtn = document.getElementById("loadDemoScenarioBtn");
   const exportBtn = document.getElementById("exportReportBtn");
+  if (exportBtn) {
+    exportBtn.disabled = !consent?.active;
+  }
   if (!select) return;
 
   const list = Array.isArray(scenarios) ? scenarios : [];

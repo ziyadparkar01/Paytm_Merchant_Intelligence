@@ -467,7 +467,7 @@ test("renders Phase 3 Impact Measurement baseline, comparison (with N/A), interp
   assert.match(elements.get("postCsvStatusMsg").textContent, /Duplicate batch rejected/);
 });
 
-test("renders Phase 4 demo scenario selector, alerts card, and synthetic mode badge", () => {
+test("renders Phase 4 alerts card, export PDF button state, and synthetic mode badge", () => {
   const { sandbox, elements } = makeDomHarness();
   sandbox.applyUserProfile({
     fullName: "Demo Owner",
@@ -477,11 +477,8 @@ test("renders Phase 4 demo scenario selector, alerts card, and synthetic mode ba
   });
   assert.equal(elements.get("syntheticModeBadge").classList.contains("hidden"), false);
 
-  sandbox.renderDemoScenarioBar([
-    { key: "HEALTHY_MERCHANT", merchantName: "FreshBasket Kirana (Synthetic)", profileType: "Healthy Merchant", hasPostInterventionCsv: false },
-    { key: "PAYMENT_FAILURE_MERCHANT", merchantName: "Metro Fashion (Synthetic)", profileType: "Payment Failure Merchant", hasPostInterventionCsv: true },
-  ], { active: true });
-  assert.match(elements.get("demoScenarioSelect").innerHTML, /PAYMENT_FAILURE_MERCHANT/);
+  sandbox.renderDemoScenarioBar([], { active: true });
+  assert.equal(elements.get("exportReportBtn").disabled, false);
 
   sandbox.renderMerchantAlerts([
     { alertKey: "FAILURE_RATE_SPIKE", severity: "HIGH", title: "Transaction failure rate requires review", evidenceSummary: "Observed 18.0% failure rate." },
