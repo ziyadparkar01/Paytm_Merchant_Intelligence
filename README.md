@@ -65,12 +65,12 @@ flowchart TD
 ### Try the demo
 
 1. **Start with an empty workspace.** [Open the app](https://paytmmerchantintelligence-frontend.vercel.app/) and sign in with Google, or [run locally](#run-locally) and select **Continue in Synthetic Demo Mode**. Existing transactions can change the results.
-2. **Start analysis.** Grant consent for ledger analysis, aggregate AI processing and recommendations. Click **Load sample data**. The button sends the [electronics CSV](frontend/demo/panel_demo_electronics.csv) through the regular import endpoint.
+2. **Start analysis.** Grant consent for ledger analysis, aggregate AI processing and recommendations. Upload the [electronics CSV](output/downloads/Paytm_Merchant_Intelligence_Panel_Demo.csv).
 3. **Select Analyze Business & Recommend.** In **Review insights**, look for the 12 failed payments and ₹7,999 still pending settlement. Those two figures describe different stages of a payment.
 4. **Decide & track.** In the [example run](docs/readme/example-report.pdf), the model identified high-ticket retention and suggested reviewing UPI or credit EMI with **low confidence**. Check the failure reasons before deciding. EMI alone would leave the eight bank timeouts unexplained.
 5. **Download analysis PDF.** The report preserves the evidence, model version, limitations and decision status. You can export while the decision is pending.
 
-For a separate before/after demo, start with [improvement_before.csv](demo-data/interventions/improvement_before.csv). Run analysis, approve an eligible action and simulate activation. Upload [improvement_after.csv](demo-data/interventions/improvement_after.csv) through the impact panel. Compare the observed changes. Other factors, including seasonality and ticket mix, may explain them.
+For a **simulated comparison** in a demo workspace, approve an eligible action and simulate activation. Under **Decide & track → C**, upload the [synthetic follow-up CSV](output/downloads/Paytm_Merchant_Intelligence_Post_Intervention_Demo.csv) and select **Measure Before/After Impact**. Its first payment is on 19 December 2026 at 10:24. For later activations, regenerate it from the project root using the actual activation time, for example `python3 scripts/generate_panel_demo.py --activated-at 2026-12-20T14:30:00`. This replaces the follow-up file with 28 days of simulated payments starting the next day. Keep synthetic files out of real workspaces. For real measurements, collect actual transactions after activation.
 
 <details>
 <summary>More scenarios and what to examine</summary>

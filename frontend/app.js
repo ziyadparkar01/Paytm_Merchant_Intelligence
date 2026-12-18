@@ -1798,7 +1798,7 @@ function renderImpactUploadSection(rec, uploadResult) {
   const measureBtn = document.getElementById("measureImpactBtn");
   const summaryEl = document.getElementById("postCsvUploadSummary");
 
-  const allowedStatuses = new Set(["APPROVED", "ACTIVATED", "COMPLETED"]);
+  const allowedStatuses = new Set(["ACTIVATED", "COMPLETED"]);
   const isAllowed = Boolean(rec && allowedStatuses.has(String(rec.status || "").toUpperCase()));
 
   if (fileInput) fileInput.disabled = !isAllowed;
@@ -1806,9 +1806,10 @@ function renderImpactUploadSection(rec, uploadResult) {
   if (measureBtn) measureBtn.disabled = !isAllowed;
 
   if (guidanceEl) {
+    const cutoff = rec?.activatedAt ? formatOptionalDateTime(rec.activatedAt) : "activation";
     guidanceEl.textContent = isAllowed
-      ? "Upload a post-intervention CSV ledger, then click Measure Before/After Impact to compare against the baseline."
-      : `Post-intervention upload is disabled while recommendation status is ${rec?.status || "PENDING"}. Approve the recommendation first (APPROVED, ACTIVATED, or COMPLETED) to unlock measurement.`;
+      ? `Use transactions after ${cutoff}. Upload the follow-up CSV, then measure the change.`
+      : "Approve and activate the recommendation before uploading a follow-up CSV.";
   }
 
   if (summaryEl) {
@@ -1826,6 +1827,23 @@ function renderImpactUploadSection(rec, uploadResult) {
   }
 }
 
+function comparisonBadge(status) {
+  if (status === "VALID") return "badge-success";
+  if (status === "INVALID_COMPARISON") return "badge-failed";
+  return "badge-pending";
+}
+
+function comparisonMessage(comparison) {
+  switch (comparison?.status) {
+    case "VALID": return "Impact measurement complete. Both periods passed the comparison checks.";
+    case "LIMITED_COMPARABILITY": return "Comparison available with limitations. Review the warnings below.";
+    case "INVALID_COMPARISON":
+    case "INSUFFICIENT_DATA":
+      return "Comparison withheld. " + (comparison.blockingReasons?.[0] || "Review the checks below.");
+    default: return "Comparison status unavailable. No impact confirmed.";
+  }
+}
+
 function renderImpactComparability(comparability) {
   const el = document.getElementById("impactComparabilityBanner");
   if (!el) return;
@@ -1837,7 +1855,7 @@ function renderImpactComparability(comparability) {
 
   el.classList.remove("hidden");
   const status = String(comparability.status || "UNKNOWN").toUpperCase();
-  const badgeClass = status === "COMPARABLE" ? "badge-success" : (status === "NOT_COMPARABLE" || status === "BLOCKED" ? "badge-failed" : "badge-pending");
+  const badgeClass = comparisonBadge(status);
 
   const warningsHtml = Array.isArray(comparability.warnings) && comparability.warnings.length
     ? `<div><strong>Warnings:</strong>${renderEvidenceList(comparability.warnings, "")}</div>`
@@ -2045,7 +2063,7 @@ function renderImpactMeasurementCard(rec, baseline, impact, history) {
   if (badge) {
     if (impact?.comparability?.status) {
       badge.textContent = impact.comparability.status;
-      badge.className = impact.comparability.status === "COMPARABLE" ? "badge badge-success" : "badge badge-pending";
+      badge.className = `badge ${comparisonBadge(impact.comparability.status)}`;
     } else if (effectiveBaseline?.available) {
       badge.textContent = "BASELINE CAPTURED";
       badge.className = "badge badge-neutral";
@@ -2057,7 +2075,8 @@ function renderImpactMeasurementCard(rec, baseline, impact, history) {
 
   renderImpactBaseline(effectiveBaseline);
   renderImpactIntervention(rec, impact?.intervention || null);
-  renderImpactUploadSection(rec, state.copilot.postUploadResult);
+  const upload = state.copilot.postUploadResult;
+  renderImpactUploadSection(rec, upload?.recommendationId === rec.id ? upload : null);
   renderImpactComparability(impact?.comparability || null);
   renderImpactComparisonTable(impact);
   renderImpactInterpretation(impact?.interpretation || null);
@@ -2101,7 +2120,9 @@ async function handlePostInterventionUpload(recId) {
         + result.rowErrors.map((err) => `<li>${escapeHtml(err)}</li>`).join("")
         + `</ul>`;
     }
-    renderImpactUploadSection(state.copilot.latest, result);
+    state.copilot.impact = null;
+    renderImpactMeasurementCard(state.copilot.latest, state.copilot.baseline, null, state.copilot.impactHistory);
+    fileInput.value = "";
   } catch (err) {
     if (statusEl) statusEl.textContent = `Post-intervention upload failed: ${err.message}`;
   }
@@ -2116,7 +2137,10 @@ async function handleMeasureImpact(recId) {
   }
   if (statusEl) statusEl.textContent = "Measuring before/after impact...";
   try {
-    const impact = await apiRequest(`/copilot/recommendations/${targetRecId}/impact/measure`, {
+    const upload = state.copilot.postUploadResult;
+    const query = upload?.recommendationId === targetRecId && upload.batchId
+      ? `?batchId=${encodeURIComponent(upload.batchId)}` : "";
+    const impact = await apiRequest(`/copilot/recommendations/${targetRecId}/impact/measure${query}`, {
       method: "POST",
     });
     state.copilot.impact = impact;
@@ -2131,7 +2155,7 @@ async function handleMeasureImpact(recId) {
     } catch {
       // Keep existing history if refresh fails
     }
-    if (statusEl) statusEl.textContent = "Impact measurement complete.";
+    if (statusEl) statusEl.textContent = comparisonMessage(impact?.comparability);
     renderImpactMeasurementCard(
       state.copilot.latest,
       state.copilot.baseline,
