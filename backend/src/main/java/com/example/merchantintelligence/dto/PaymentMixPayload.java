@@ -1,0 +1,137 @@
+package com.example.merchantintelligence.dto;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Structured DTO payloads for Payment Mix Analytics, Deterministic Opportunity Scoring,
+ * and BigDecimal-only MDR Commercial Scenario Simulation.
+ */
+public final class PaymentMixPayload {
+
+  private PaymentMixPayload() {
+  }
+
+  public record PaymentMethodStat(
+      String paymentMethod,
+      long count,
+      long successCount,
+      long failedCount,
+      BigDecimal valueInr,
+      BigDecimal successfulValueInr,
+      double valueSharePct,
+      double countSharePct,
+      double successRatePct,
+      double failureRatePct
+  ) {
+  }
+
+  public record ProviderStat(
+      String provider,
+      long count,
+      long successCount,
+      BigDecimal valueInr,
+      BigDecimal eligibleValueInr,
+      double valueShareOfAllPct,
+      double eligibleValueShareOfAllPct,
+      double countShareOfAllPct,
+      Double successRatePct,
+      String successRateNote
+  ) {
+  }
+
+  public record PaymentMixAlert(
+      String alertKey,
+      String severity,
+      String title,
+      String evidenceSummary,
+      String comparisonPeriod,
+      String calculationVersion
+  ) {
+  }
+
+  public record PaymentMixReport(
+      String merchantId,
+      long totalVolumeCount,
+      long successfulCount,
+      BigDecimal totalValueInr,
+      BigDecimal successfulValueInr,
+      BigDecimal eligibleValueInr,
+      BigDecimal avgTicketInr,
+      BigDecimal classifiedEligibleValueInr,
+      long classifiedCount,
+      double providerValueCoveragePct,
+      double providerCountCoveragePct,
+      Double paytmPaymentSharePct,
+      String paytmShareExplanation,
+      Double paytmCountSharePct,
+      Double otherProviderSharePct,
+      double unknownProviderSharePct,
+      List<PaymentMethodStat> paymentMethods,
+      List<ProviderStat> providers,
+      List<PaymentMixAlert> alerts,
+      List<String> dataQualityNotes,
+      String calculationVersion,
+      LocalDateTime analyzedAt
+  ) {
+  }
+
+  public record MerchantOpportunityScore(
+      String merchantId,
+      String opportunityClass,
+      String priorityLevel,
+      int score,
+      String scoringMethodology,
+      boolean heuristicScore,
+      Map<String, Object> supportingMetrics,
+      String scoreReason,
+      List<String> missingData,
+      String suggestedNextAction,
+      String reliability,
+      String mlSegmentReference,
+      String calculationVersion
+  ) {
+  }
+
+  public record MdrSimulationRequest(
+      BigDecimal existingMdrBps,
+      BigDecimal proposedMdrBps,
+      BigDecimal eligibleVolumeInr,
+      String paymentMethod,
+      BigDecimal expectedAdditionalPaytmVolumeInr,
+      BigDecimal merchantIncentiveInr,
+      BigDecimal processingCostBps,
+      BigDecimal otherCostInr,
+      BigDecimal gstRatePct
+  ) {
+  }
+
+  public record MdrSimulationResponse(
+      String paymentMethod,
+      BigDecimal eligibleVolumeInr,
+      BigDecimal existingMdrBps,
+      BigDecimal proposedMdrBps,
+      BigDecimal expectedAdditionalPaytmVolumeInr,
+      BigDecimal merchantIncentiveInr,
+      BigDecimal processingCostBps,
+      BigDecimal otherCostInr,
+      BigDecimal gstRatePct,
+      BigDecimal merchantCurrentFeeInr,
+      BigDecimal merchantProposedFeeInr,
+      BigDecimal merchantEstimatedSavingsInr,
+      BigDecimal merchantCurrentFeeWithGstInr,
+      BigDecimal merchantProposedFeeWithGstInr,
+      BigDecimal paytmGrossRevenueCurrentInr,
+      BigDecimal paytmGrossRevenueProposedInr,
+      BigDecimal paytmContributionCurrentInr,
+      BigDecimal paytmContributionProposedInr,
+      BigDecimal breakEvenIncrementalVolumeInr,
+      String breakEvenStatus,
+      List<String> missingInputs,
+      List<String> assumptionsAndDisclaimers,
+      String calculationVersion
+  ) {
+  }
+}

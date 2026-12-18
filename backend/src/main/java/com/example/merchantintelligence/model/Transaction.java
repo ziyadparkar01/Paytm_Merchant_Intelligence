@@ -21,6 +21,7 @@ import java.time.LocalDateTime;
       @Index(name = "idx_transactions_time", columnList = "transaction_time"),
       @Index(name = "idx_transactions_status", columnList = "status"),
       @Index(name = "idx_transactions_method", columnList = "payment_method"),
+      @Index(name = "idx_transactions_provider", columnList = "payment_provider"),
       @Index(name = "idx_transactions_settlement", columnList = "settlement_status")
     }
 )
@@ -76,6 +77,21 @@ public class Transaction {
 
   @Column(name = "import_batch_id", length = 64)
   private String importBatchId;
+
+  @Column(name = "payment_provider", length = 40)
+  private String paymentProvider;
+
+  @Column(name = "provider_source", length = 32)
+  private String providerSource;
+
+  @Column(name = "provider_classification_confidence", length = 16)
+  private String providerClassificationConfidence;
+
+  @Column(name = "merchant_category", length = 64)
+  private String merchantCategory;
+
+  @Column(name = "merchant_location_tier", length = 32)
+  private String merchantLocationTier;
 
   public Transaction() {
   }
@@ -235,5 +251,51 @@ public class Transaction {
 
   public void setImportBatchId(String importBatchId) {
     this.importBatchId = importBatchId;
+  }
+
+  public String getPaymentProvider() {
+    return paymentProvider == null || paymentProvider.isBlank()
+        ? PaymentProvider.UNKNOWN.name()
+        : paymentProvider;
+  }
+
+  public void setPaymentProvider(String paymentProvider) {
+    this.paymentProvider = paymentProvider;
+  }
+
+  public String getProviderSource() {
+    return providerSource == null || providerSource.isBlank()
+        ? ProviderSource.UNCLASSIFIED.name()
+        : providerSource;
+  }
+
+  public void setProviderSource(String providerSource) {
+    this.providerSource = providerSource;
+  }
+
+  public String getProviderClassificationConfidence() {
+    return providerClassificationConfidence == null || providerClassificationConfidence.isBlank()
+        ? "UNCLASSIFIED"
+        : providerClassificationConfidence;
+  }
+
+  public void setProviderClassificationConfidence(String providerClassificationConfidence) {
+    this.providerClassificationConfidence = providerClassificationConfidence;
+  }
+
+  public String getMerchantCategory() {
+    return merchantCategory;
+  }
+
+  public void setMerchantCategory(String merchantCategory) {
+    this.merchantCategory = merchantCategory;
+  }
+
+  public String getMerchantLocationTier() {
+    return merchantLocationTier;
+  }
+
+  public void setMerchantLocationTier(String merchantLocationTier) {
+    this.merchantLocationTier = merchantLocationTier;
   }
 }

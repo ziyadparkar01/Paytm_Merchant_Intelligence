@@ -1,6 +1,8 @@
 package com.example.merchantintelligence.service;
 
 import com.example.merchantintelligence.model.MerchantUser;
+import com.example.merchantintelligence.model.PaymentProvider;
+import com.example.merchantintelligence.model.ProviderSource;
 import com.example.merchantintelligence.model.Transaction;
 import com.example.merchantintelligence.repository.CopilotRecommendationRepository;
 import com.example.merchantintelligence.repository.LifecycleAuditRepository;
@@ -217,11 +219,15 @@ public class SyntheticDemoScenarioService {
           String method = isUpi ? "UPI" : "CARD";
           String channel = isUpi ? (i % 2 == 0 ? "PAYTM_UPI_QR" : "PAYTM_SOUNDBOX_UPI") : "DEBIT_CARD";
           BigDecimal amt = BigDecimal.valueOf(220 + rng.nextInt(540)).setScale(2, RoundingMode.HALF_UP);
-          rows.add(buildTx(merchantId, "HLTH-" + (1000 + i), "Demo-Customer-" + (i % 15),
+          PaymentProvider prov = (i % 10 == 0) ? PaymentProvider.UNKNOWN
+              : (i % 5 == 0 ? PaymentProvider.OTHER_UPI_PROVIDER : PaymentProvider.PAYTM);
+          Transaction tx = buildTx(merchantId, "HLTH-" + (1000 + i), "Demo-Customer-" + (i % 15),
               method, channel, amt, failed ? "FAILED" : "SUCCESS",
               failed ? "NETWORK_TIMEOUT" : null,
               failed ? "NOT_APPLICABLE" : "SETTLED",
-              ts, failed ? null : ts.plusHours(16), "BASE-HLTH"));
+              ts, failed ? null : ts.plusHours(16), "BASE-HLTH");
+          applySyntheticProvider(tx, prov, "GROCERY_KIRANA", "TIER_1");
+          rows.add(tx);
         }
       }
       case "PAYMENT_FAILURE_MERCHANT" -> {
@@ -234,11 +240,15 @@ public class SyntheticDemoScenarioService {
           String channel = isCard ? "CREDIT_CARD" : "PAYTM_UPI_QR";
           BigDecimal amt = BigDecimal.valueOf(isCard ? 2300 + rng.nextInt(2100) : 700 + rng.nextInt(1500))
               .setScale(2, RoundingMode.HALF_UP);
-          rows.add(buildTx(merchantId, "FAIL-" + (1000 + i), "Demo-Shopper-" + (i % 18),
+          PaymentProvider prov = isCard ? PaymentProvider.OTHER_PROCESSOR
+              : (i % 2 == 0 ? PaymentProvider.PAYTM : (i % 7 == 0 ? PaymentProvider.UNKNOWN : PaymentProvider.OTHER_UPI_PROVIDER));
+          Transaction tx = buildTx(merchantId, "FAIL-" + (1000 + i), "Demo-Shopper-" + (i % 18),
               method, channel, amt, failed ? "FAILED" : "SUCCESS",
               failed ? (isCard ? "ISSUER_DECLINED" : "UPI_LIMIT_EXCEEDED") : null,
               failed ? "NOT_APPLICABLE" : "SETTLED",
-              ts, failed ? null : ts.plusHours(22), "BASE-FAIL"));
+              ts, failed ? null : ts.plusHours(22), "BASE-FAIL");
+          applySyntheticProvider(tx, prov, "ELECTRONICS_RETAIL", "TIER_1");
+          rows.add(tx);
         }
       }
       case "SETTLEMENT_DELAY_MERCHANT" -> {
@@ -252,10 +262,14 @@ public class SyntheticDemoScenarioService {
           BigDecimal amt = BigDecimal.valueOf(2800 + rng.nextInt(2400)).setScale(2, RoundingMode.HALF_UP);
           String sStatus = failed ? "NOT_APPLICABLE" : (pending ? "PENDING_SETTLEMENT" : "SETTLED");
           LocalDateTime settledAt = (!failed && !pending) ? ts.plusHours(62) : null;
-          rows.add(buildTx(merchantId, "SETL-" + (1000 + i), "Demo-Pharmacy-" + (i % 14),
+          PaymentProvider prov = !isUpi ? PaymentProvider.BANK_APPLICATION
+              : (i % 4 == 0 ? PaymentProvider.PAYTM : (i % 6 == 0 ? PaymentProvider.UNKNOWN : PaymentProvider.OTHER_UPI_PROVIDER));
+          Transaction tx = buildTx(merchantId, "SETL-" + (1000 + i), "Demo-Pharmacy-" + (i % 14),
               method, channel, amt, failed ? "FAILED" : "SUCCESS",
               failed ? "BANK_GATEWAY_TIMEOUT" : null,
-              sStatus, ts, settledAt, "BASE-SETL"));
+              sStatus, ts, settledAt, "BASE-SETL");
+          applySyntheticProvider(tx, prov, "PHARMACY_HEALTH", "TIER_2");
+          rows.add(tx);
         }
       }
       case "UPI_OPPORTUNITY_MERCHANT" -> {
@@ -266,11 +280,16 @@ public class SyntheticDemoScenarioService {
           String method = nonUpi ? (i % 2 == 0 ? "CARD" : "NETBANKING") : "UPI";
           String channel = "CARD".equals(method) ? "CREDIT_CARD" : ("NETBANKING".equals(method) ? "NETBANKING" : "GPAY_UPI");
           BigDecimal amt = BigDecimal.valueOf(1100 + rng.nextInt(900)).setScale(2, RoundingMode.HALF_UP);
-          rows.add(buildTx(merchantId, "UPIOP-" + (1000 + i), "Demo-Patron-" + (i % 20),
+          PaymentProvider prov = "CARD".equals(method) ? PaymentProvider.OTHER_PROCESSOR
+              : ("NETBANKING".equals(method) ? PaymentProvider.BANK_APPLICATION
+                  : (i % 5 == 0 ? PaymentProvider.PAYTM : PaymentProvider.OTHER_UPI_PROVIDER));
+          Transaction tx = buildTx(merchantId, "UPIOP-" + (1000 + i), "Demo-Patron-" + (i % 20),
               method, channel, amt, failed ? "FAILED" : "SUCCESS",
               failed ? "CARD_AUTH_TIMEOUT" : null,
               failed ? "NOT_APPLICABLE" : "SETTLED",
-              ts, failed ? null : ts.plusHours(18), "BASE-UPIOP"));
+              ts, failed ? null : ts.plusHours(18), "BASE-UPIOP");
+          applySyntheticProvider(tx, prov, "FOOD_BEVERAGE", "TIER_1");
+          rows.add(tx);
         }
       }
       case "HIGH_TICKET_RISK_MERCHANT" -> {
@@ -282,11 +301,16 @@ public class SyntheticDemoScenarioService {
           String channel = "UPI".equals(method) ? "PAYTM_UPI_QR" : "CREDIT_CARD";
           BigDecimal amt = BigDecimal.valueOf(highTicket ? 2600 + rng.nextInt(4500) : 450 + rng.nextInt(950))
               .setScale(2, RoundingMode.HALF_UP);
-          rows.add(buildTx(merchantId, "HTRK-" + (1000 + i), "Demo-Buyer-" + (i % 16),
+          // Demonstrates high UPI volume with predominantly UNKNOWN provider attribution (~67% unclassified)
+          PaymentProvider prov = (i % 3 != 0) ? PaymentProvider.UNKNOWN
+              : (i % 6 == 0 ? PaymentProvider.PAYTM : PaymentProvider.OTHER_UPI_PROVIDER);
+          Transaction tx = buildTx(merchantId, "HTRK-" + (1000 + i), "Demo-Buyer-" + (i % 16),
               method, channel, amt, failed ? "FAILED" : "SUCCESS",
               failed ? (highTicket ? "UPI_LIMIT_EXCEEDED" : "NETWORK_ERROR") : null,
               failed ? "NOT_APPLICABLE" : "SETTLED",
-              ts, failed ? null : ts.plusHours(20), "BASE-HTRK"));
+              ts, failed ? null : ts.plusHours(20), "BASE-HTRK");
+          applySyntheticProvider(tx, prov, "FURNITURE_HIGH_TICKET", "TIER_2");
+          rows.add(tx);
         }
       }
       default -> throw new IllegalArgumentException("Unsupported scenario: " + scenarioKey);
@@ -301,7 +325,7 @@ public class SyntheticDemoScenarioService {
       throw new IllegalArgumentException("Scenario " + info.key() + " does not define a post-intervention CSV.");
     }
     StringBuilder sb = new StringBuilder(
-        "reference_id,customer_label,payment_method,payment_channel,amount,status,failure_reason,settlement_status,transaction_time,settled_at\n");
+        "reference_id,customer_label,payment_method,payment_channel,payment_provider,provider_source,merchant_category,amount,status,failure_reason,settlement_status,transaction_time,settled_at\n");
     DateTimeFormatter fmt = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
     LocalDateTime postStart = LocalDateTime.of(2030, 1, 1, 10, 0);
 
@@ -313,10 +337,11 @@ public class SyntheticDemoScenarioService {
           boolean failed = (i == 17);
           String method = (i % 4 == 0) ? "CARD" : "UPI";
           String channel = "CARD".equals(method) ? "CREDIT_CARD" : "PAYTM_UPI_QR";
+          String provider = "CARD".equals(method) ? "OTHER_PROCESSOR" : (i % 5 == 0 ? "OTHER_UPI_PROVIDER" : "PAYTM");
           int amt = "CARD".equals(method) ? (2200 + i * 75) : (950 + i * 60);
           sb.append(String.format(Locale.ROOT,
-              "POST-FAIL-%d,Demo-Post-%d,%s,%s,%d.00,%s,%s,%s,%s,%s\n",
-              1000 + i, i % 10, method, channel, amt,
+              "POST-FAIL-%d,Demo-Post-%d,%s,%s,%s,EXPLICIT_SOURCE,ELECTRONICS_RETAIL,%d.00,%s,%s,%s,%s,%s\n",
+              1000 + i, i % 10, method, channel, provider, amt,
               failed ? "FAILED" : "SUCCESS",
               failed ? "ISSUER_DECLINED" : "",
               failed ? "NOT_APPLICABLE" : "SETTLED",
@@ -329,10 +354,11 @@ public class SyntheticDemoScenarioService {
         for (int i = 0; i < 12; i++) {
           LocalDateTime ts = postStart.plusDays(i * 4L / 11).plusHours(i % 6);
           boolean failed = (i % 4 == 1);
+          String provider = (i % 4 == 0) ? "PAYTM" : "OTHER_UPI_PROVIDER";
           int amt = 2600 + i * 110;
           sb.append(String.format(Locale.ROOT,
-              "POST-SETL-%d,Demo-Post-%d,UPI,PAYTM_UPI_QR,%d.00,%s,%s,%s,%s,\n",
-              1000 + i, i % 6, amt,
+              "POST-SETL-%d,Demo-Post-%d,UPI,PAYTM_UPI_QR,%s,EXPLICIT_SOURCE,PHARMACY_HEALTH,%d.00,%s,%s,%s,%s,\n",
+              1000 + i, i % 6, provider, amt,
               failed ? "FAILED" : "SUCCESS",
               failed ? "BANK_GATEWAY_TIMEOUT" : "",
               failed ? "NOT_APPLICABLE" : "PENDING_SETTLEMENT",
@@ -344,7 +370,7 @@ public class SyntheticDemoScenarioService {
         for (int i = 0; i < 3; i++) {
           LocalDateTime ts = postStart.plusDays(i);
           sb.append(String.format(Locale.ROOT,
-              "POST-HTRK-%d,Demo-Post-%d,UPI,PAYTM_UPI_QR,%d.00,SUCCESS,,SETTLED,%s,%s\n",
+              "POST-HTRK-%d,Demo-Post-%d,UPI,PAYTM_UPI_QR,UNKNOWN,UNCLASSIFIED,FURNITURE_HIGH_TICKET,%d.00,SUCCESS,,SETTLED,%s,%s\n",
               1000 + i, i, 3200 + i * 400, ts.format(fmt), ts.plusHours(16).format(fmt)));
         }
       }
@@ -391,6 +417,20 @@ public class SyntheticDemoScenarioService {
     );
     tx.setImportBatchId(batchId);
     return tx;
+  }
+
+  private void applySyntheticProvider(
+      Transaction tx,
+      PaymentProvider provider,
+      String merchantCategory,
+      String locationTier) {
+    tx.setPaymentProvider(provider.name());
+    tx.setProviderSource(provider == PaymentProvider.UNKNOWN
+        ? ProviderSource.UNCLASSIFIED.name()
+        : ProviderSource.EXPLICIT_SOURCE.name());
+    tx.setProviderClassificationConfidence(provider == PaymentProvider.UNKNOWN ? "UNCLASSIFIED" : "HIGH");
+    tx.setMerchantCategory(merchantCategory);
+    tx.setMerchantLocationTier(locationTier);
   }
 
   private static String shortHash(String input) {

@@ -18,10 +18,16 @@ CREATE TABLE IF NOT EXISTS transactions (
   transaction_time DATETIME NOT NULL,
   settled_at DATETIME NULL,
   import_batch_id VARCHAR(64) NULL,
+  payment_provider VARCHAR(40) NULL,
+  provider_source VARCHAR(32) NULL,
+  provider_classification_confidence VARCHAR(16) NULL,
+  merchant_category VARCHAR(64) NULL,
+  merchant_location_tier VARCHAR(32) NULL,
   INDEX idx_transactions_merchant (merchant_id),
   INDEX idx_transactions_time (transaction_time),
   INDEX idx_transactions_status (status),
   INDEX idx_transactions_method (payment_method),
+  INDEX idx_transactions_provider (payment_provider),
   INDEX idx_transactions_settlement (settlement_status),
   INDEX idx_transactions_import_batch (import_batch_id)
 );
@@ -177,6 +183,12 @@ CREATE TABLE IF NOT EXISTS recommendation_baseline_snapshots (
   recommendation_category VARCHAR(64) NULL,
   reliability_status VARCHAR(32) NULL,
   data_quality_status VARCHAR(32) NULL,
+  paytm_share_pct DOUBLE NULL,
+  other_provider_share_pct DOUBLE NULL,
+  unknown_provider_share_pct DOUBLE NULL,
+  provider_attribution_coverage_pct DOUBLE NULL,
+  paytm_attributed_count BIGINT NULL,
+  paytm_attributed_value_inr DECIMAL(12,2) NULL,
   INDEX idx_baseline_merchant_owner (merchant_id, owner_sub),
   CONSTRAINT fk_baseline_recommendation FOREIGN KEY (recommendation_id) REFERENCES copilot_recommendations(id)
 );

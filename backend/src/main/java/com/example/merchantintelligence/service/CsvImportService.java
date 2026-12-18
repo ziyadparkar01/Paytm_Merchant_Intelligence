@@ -3,6 +3,8 @@ package com.example.merchantintelligence.service;
 import com.example.merchantintelligence.dto.SyncResultResponse;
 import com.example.merchantintelligence.dto.TransactionResponse;
 import com.example.merchantintelligence.model.MerchantUser;
+import com.example.merchantintelligence.model.PaymentProvider;
+import com.example.merchantintelligence.model.ProviderSource;
 import com.example.merchantintelligence.model.Transaction;
 import com.example.merchantintelligence.repository.MerchantUserRepository;
 import com.example.merchantintelligence.repository.TransactionRepository;
@@ -213,6 +215,10 @@ public class CsvImportService {
     Integer settlementStatusCol = findColumn(colIndex, "settlement_status");
     Integer settledCol = findColumn(colIndex, "settled_amount", "net_amount");
     Integer settledAtCol = findColumn(colIndex, "settled_at", "settlement_time", "settlement_date");
+    Integer providerCol = findColumn(colIndex, "payment_provider", "provider", "upi_provider", "psp");
+    Integer providerSourceCol = findColumn(colIndex, "provider_source", "attribution_source");
+    Integer merchantCategoryCol = findColumn(colIndex, "merchant_category", "mcc_category");
+    Integer locationTierCol = findColumn(colIndex, "merchant_location_tier", "location_tier", "city_tier");
 
     List<Transaction> rows = new ArrayList<>();
     List<String> rowErrors = new ArrayList<>();
@@ -288,7 +294,7 @@ public class CsvImportService {
           settledAt = txTime.plusDays(1);
         }
 
-        rows.add(new Transaction(
+        Transaction tx = new Transaction(
             merchantId,
             refId,
             customer,
@@ -303,7 +309,23 @@ public class CsvImportService {
             batchId,
             txTime,
             settledAt
-        ));
+        );
+        // Provider attribution: ONLY explicit provider column; never infer from UPI or description.
+        String rawProvider = readCell(cells, providerCol, "");
+        PaymentProvider provider = PaymentProvider.parseExplicit(rawProvider);
+        ProviderSource provSource = ProviderSource.parseOrDefault(
+            readCell(cells, providerSourceCol, ""), provider);
+        tx.setPaymentProvider(provider.name());
+        tx.setProviderSource(provSource.name());
+        tx.setProviderClassificationConfidence(
+            provider == PaymentProvider.UNKNOWN
+                ? "UNCLASSIFIED"
+                : (provSource == ProviderSource.MANUAL_DECLARED ? "MEDIUM" : "HIGH"));
+        String cat = readCell(cells, merchantCategoryCol, "");
+        if (!cat.isBlank()) tx.setMerchantCategory(truncate(cat, 64));
+        String tier = readCell(cells, locationTierCol, "");
+        if (!tier.isBlank()) tx.setMerchantLocationTier(truncate(tier, 32));
+        rows.add(tx);
       } catch (IllegalArgumentException rowEx) {
         rejectedCount++;
         if (rowErrors.size() < MAX_ROW_ERRORS) {

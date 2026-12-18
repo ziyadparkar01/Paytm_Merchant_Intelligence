@@ -171,7 +171,7 @@ class ImpactWorkflowAndControllerTest {
             .header("Authorization", auth))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.comparability.status").value("VALID"))
-        .andExpect(jsonPath("$.calculationVersion").value("3.0.0"))
+        .andExpect(jsonPath("$.calculationVersion").value("5.0.0"))
         .andExpect(jsonPath("$.interpretation.overallHeadline").exists())
         .andReturn();
 

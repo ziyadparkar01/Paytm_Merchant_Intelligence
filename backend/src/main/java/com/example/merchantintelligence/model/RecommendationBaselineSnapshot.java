@@ -109,6 +109,24 @@ public class RecommendationBaselineSnapshot {
   @Column(name = "data_quality_status", length = 32)
   private String dataQualityStatus;
 
+  @Column(name = "paytm_share_pct")
+  private Double paytmSharePct;
+
+  @Column(name = "other_provider_share_pct")
+  private Double otherProviderSharePct;
+
+  @Column(name = "unknown_provider_share_pct")
+  private Double unknownProviderSharePct;
+
+  @Column(name = "provider_attribution_coverage_pct")
+  private Double providerAttributionCoveragePct;
+
+  @Column(name = "paytm_attributed_count")
+  private Long paytmAttributedCount;
+
+  @Column(name = "paytm_attributed_value_inr", precision = 12, scale = 2)
+  private BigDecimal paytmAttributedValueInr;
+
   public RecommendationBaselineSnapshot() {
   }
 
@@ -197,4 +215,25 @@ public class RecommendationBaselineSnapshot {
   public String getRecommendationCategory() { return recommendationCategory; }
   public String getReliabilityStatus() { return reliabilityStatus; }
   public String getDataQualityStatus() { return dataQualityStatus; }
+  public Double getPaytmSharePct() { return paytmSharePct; }
+  public Double getOtherProviderSharePct() { return otherProviderSharePct; }
+  public Double getUnknownProviderSharePct() { return unknownProviderSharePct; }
+  public Double getProviderAttributionCoveragePct() { return providerAttributionCoveragePct; }
+  public Long getPaytmAttributedCount() { return paytmAttributedCount; }
+  public BigDecimal getPaytmAttributedValueInr() { return paytmAttributedValueInr; }
+
+  public void applyProviderMix(
+      Double paytmSharePct,
+      Double otherProviderSharePct,
+      Double unknownProviderSharePct,
+      Double providerAttributionCoveragePct,
+      Long paytmAttributedCount,
+      BigDecimal paytmAttributedValueInr) {
+    this.paytmSharePct = paytmSharePct;
+    this.otherProviderSharePct = otherProviderSharePct;
+    this.unknownProviderSharePct = unknownProviderSharePct;
+    this.providerAttributionCoveragePct = providerAttributionCoveragePct;
+    this.paytmAttributedCount = paytmAttributedCount;
+    this.paytmAttributedValueInr = paytmAttributedValueInr;
+  }
 }

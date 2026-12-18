@@ -6,6 +6,7 @@ import com.example.merchantintelligence.dto.ImpactMeasurementPayload.ForecastVsA
 import com.example.merchantintelligence.dto.ImpactMeasurementPayload.ImpactInterpretation;
 import com.example.merchantintelligence.dto.ImpactMeasurementPayload.ImpactMetricDelta;
 import com.example.merchantintelligence.model.CopilotRecommendation;
+import com.example.merchantintelligence.model.PaymentProvider;
 import com.example.merchantintelligence.model.PostInterventionBatch;
 import com.example.merchantintelligence.model.RecommendationBaselineSnapshot;
 import com.example.merchantintelligence.model.RecommendationIntervention;
@@ -28,7 +29,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class MerchantImpactMeasurementService {
 
-  public static final String CALCULATION_VERSION = "3.0.0";
+  public static final String CALCULATION_VERSION = "5.0.0";
   public static final String COMP_VALID = "VALID";
   public static final String COMP_LIMITED = "LIMITED_COMPARABILITY";
   public static final String COMP_INSUFFICIENT = "INSUFFICIENT_DATA";
@@ -104,7 +105,7 @@ public class MerchantImpactMeasurementService {
       );
     }
 
-    return new RecommendationBaselineSnapshot(
+    RecommendationBaselineSnapshot snap = new RecommendationBaselineSnapshot(
         rec.getId(),
         rec.getMerchantId(),
         rec.getOwnerSub(),
@@ -133,6 +134,15 @@ public class MerchantImpactMeasurementService {
         rec.getReliabilityStatus(),
         rec.getDataQualityStatus()
     );
+    ProviderMixSummary pm = computeProviderMix(collections, m.successfulVolumeInr());
+    snap.applyProviderMix(
+        pm.paytmSharePct(),
+        pm.otherProviderSharePct(),
+        pm.unknownProviderSharePct(),
+        pm.providerAttributionCoveragePct(),
+        pm.paytmAttributedCount(),
+        pm.paytmAttributedValueInr());
+    return snap;
   }
 
   public PeriodMetrics computePeriodMetrics(List<Transaction> raw) {
@@ -414,6 +424,38 @@ public class MerchantImpactMeasurementService {
     deltas.add(scalarDelta("avg_settlement_delay_hours", "Average Settlement Delay", "hours",
         baseline.getAvgSettlementDelayHours(), post.avgSettlementDelayHours(), false));
 
+    ProviderMixSummary postMix = computeProviderMix(postCollections, post.successfulVolumeInr());
+    if (baseline.getPaytmSharePct() != null || postMix.paytmSharePct() != null) {
+      deltas.add(rateDelta("paytm_share_pct", "Paytm Payment Share (Classified)",
+          baseline.getPaytmSharePct(), postMix.paytmSharePct(), true));
+      deltas.add(rateDelta("other_provider_share_pct", "Other-Provider Share (Classified)",
+          baseline.getOtherProviderSharePct(), postMix.otherProviderSharePct(), false));
+      BigDecimal bPaytmVal = baseline.getPaytmAttributedValueInr();
+      BigDecimal pPaytmVal = postMix.paytmAttributedValueInr();
+      if (norm && bPaytmVal != null) {
+        bPaytmVal = bPaytmVal.divide(BigDecimal.valueOf(bDays), 2, RoundingMode.HALF_UP);
+      }
+      if (norm && pPaytmVal != null) {
+        pPaytmVal = pPaytmVal.divide(BigDecimal.valueOf(pDays), 2, RoundingMode.HALF_UP);
+      }
+      deltas.add(volumeDelta("paytm_attributed_value_inr",
+          norm ? "Daily Paytm-Attributed Value" : "Paytm-Attributed Value",
+          norm ? "INR/day" : "INR", bPaytmVal, pPaytmVal, true, norm));
+
+      BigDecimal bPaytmCnt = baseline.getPaytmAttributedCount() != null
+          ? BigDecimal.valueOf(baseline.getPaytmAttributedCount()) : null;
+      BigDecimal pPaytmCnt = BigDecimal.valueOf(postMix.paytmAttributedCount());
+      if (norm && bPaytmCnt != null) {
+        bPaytmCnt = bPaytmCnt.divide(BigDecimal.valueOf(bDays), 2, RoundingMode.HALF_UP);
+      }
+      if (norm) {
+        pPaytmCnt = pPaytmCnt.divide(BigDecimal.valueOf(pDays), 2, RoundingMode.HALF_UP);
+      }
+      deltas.add(volumeDelta("paytm_attributed_count",
+          norm ? "Daily Paytm-Attributed Txns" : "Paytm-Attributed Txns",
+          norm ? "txns/day" : "txns", bPaytmCnt, pPaytmCnt, true, norm));
+    }
+
     return deltas;
   }
 
@@ -668,6 +710,56 @@ public class MerchantImpactMeasurementService {
         s.getAvgTicketInr(), s.getHighTicketCount(), s.getHighTicketFailureRatePct(),
         s.getPendingSettlementInr(), s.getAvgSettlementDelayHours(), s.isSettlementMetricsAvailable(),
         s.getModelVersion(), s.getRecommendationCategory(), s.getReliabilityStatus(), s.getDataQualityStatus()
+    );
+  }
+
+  private record ProviderMixSummary(
+      Double paytmSharePct,
+      Double otherProviderSharePct,
+      Double unknownProviderSharePct,
+      Double providerAttributionCoveragePct,
+      long paytmAttributedCount,
+      BigDecimal paytmAttributedValueInr
+  ) {
+  }
+
+  private ProviderMixSummary computeProviderMix(List<Transaction> txs, BigDecimal eligibleSuccessVol) {
+    if (txs == null || txs.isEmpty() || eligibleSuccessVol == null
+        || eligibleSuccessVol.compareTo(BigDecimal.ZERO) <= 0) {
+      return new ProviderMixSummary(null, null, null, null, 0L, BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+    }
+    BigDecimal paytmVal = BigDecimal.ZERO;
+    BigDecimal otherVal = BigDecimal.ZERO;
+    long paytmCount = 0;
+    for (Transaction t : txs) {
+      if (t == null || t.getAmount() == null || t.getAmount().compareTo(BigDecimal.ZERO) <= 0) {
+        continue;
+      }
+      if (!"SUCCESS".equalsIgnoreCase(t.getStatus())) {
+        continue;
+      }
+      PaymentProvider p = PaymentProvider.parseExplicit(t.getPaymentProvider());
+      if (p == PaymentProvider.PAYTM) {
+        paytmVal = paytmVal.add(t.getAmount());
+        paytmCount++;
+      } else if (p != PaymentProvider.UNKNOWN) {
+        otherVal = otherVal.add(t.getAmount());
+      }
+    }
+    BigDecimal classifiedVal = paytmVal.add(otherVal);
+    double coveragePct = classifiedVal.doubleValue() * 100.0 / eligibleSuccessVol.doubleValue();
+    double unknownPct = Math.max(0.0, 100.0 - coveragePct);
+    Double paytmShare = classifiedVal.compareTo(BigDecimal.ZERO) > 0
+        ? round2Pct(paytmVal.doubleValue() * 100.0 / classifiedVal.doubleValue()) : null;
+    Double otherShare = classifiedVal.compareTo(BigDecimal.ZERO) > 0
+        ? round2Pct(otherVal.doubleValue() * 100.0 / classifiedVal.doubleValue()) : null;
+    return new ProviderMixSummary(
+        paytmShare,
+        otherShare,
+        round2Pct(unknownPct),
+        round2Pct(coveragePct),
+        paytmCount,
+        paytmVal.setScale(2, RoundingMode.HALF_UP)
     );
   }
 }
