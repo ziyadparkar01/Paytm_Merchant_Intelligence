@@ -43,6 +43,13 @@ body { background: #dfe1e5; color: var(--color-text); }
   border-radius: 15px 0 0 15px;
 }
 .sidebar .logo { border-bottom: 0; padding: 0 10px 25px; color: #121418; }
+.brand-lockup { display: flex; align-items: center; gap: 9px; }
+.brand-lockup .brand-product { margin: 0; color: #17191d; font: 800 14px/1.15 Manrope, sans-serif; letter-spacing: -.035em; }
+.brand-lockup .brand-times { margin: 0; color: #a6aab1; font: 500 19px/1 Manrope, sans-serif; }
+.brand-lockup .paytm-wordmark { display: block; width: 59px; height: auto; flex: none; }
+.sidebar .brand-lockup { gap: 7px; }
+.sidebar .brand-lockup .brand-product { max-width: 113px; font-size: 12px; }
+.sidebar .brand-lockup .paytm-wordmark { width: 53px; }
 .brand-mark { color: #fff; background: #111318; border-radius: 9px; }
 .brand-copy strong { color: #111318; }
 .brand-copy small { color: #8b8f96; }
@@ -146,6 +153,8 @@ tbody tr:hover { background: #f8faff; }
 }
 .login-intro { display: flex; flex-direction: column; padding: 46px 50px 40px; background: #f7f8fa; }
 .login-intro-brand { display: flex; align-items: center; gap: 11px; color: #17191d; font: 800 16px/1.2 Manrope, sans-serif; }
+.login-intro-brand .brand-product { font-size: 17px; }
+.login-intro-brand .paytm-wordmark { width: 68px; }
 .login-intro-mark { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: #111318; color: #fff; font-size: 19px; }
 .login-intro-eyebrow { margin-top: auto; color: #0969d8; font-size: 10px; font-weight: 800; letter-spacing: .13em; }
 .login-intro h2 { max-width: 12ch; margin: 11px 0 14px; color: #17191d; font: 800 clamp(30px, 3vw, 42px)/1.15 Manrope, sans-serif; letter-spacing: -.045em; }
@@ -156,6 +165,19 @@ tbody tr:hover { background: #f8faff; }
 .login-feature-list strong { color: #202329; font-size: 13px; }
 .login-feature-list small { color: #777e87; font-size: 12px; }
 .login-intro-note { margin: 22px 0 0; color: #8b9199; font-size: 11px; }
+.login-intro { position: relative; }
+.login-intro::after { content: ""; position: absolute; left: 50px; bottom: 24px; width: 42px; height: 3px; border-radius: 3px; background: #0969d8; transform-origin: left; animation: portal-line 1s .35s both; }
+.login-feature-list > div { padding: 9px 12px 9px 0; border-radius: 9px; transition: background .18s ease, transform .18s ease; }
+.login-feature-list > div:hover { background: #eef3fb; transform: translateX(4px); }
+.login-layout { animation: portal-enter .65s cubic-bezier(.2,.7,.2,1) both; }
+.login-intro-brand { animation: portal-rise .6s .1s both; }
+.login-intro-eyebrow, .login-intro h2 { animation: portal-rise .65s .22s both; }
+.login-intro > p:not(.login-intro-note) { animation: portal-rise .65s .34s both; }
+.login-feature-list { animation: portal-rise .65s .44s both; }
+.login-card { animation: portal-rise .65s .3s both; }
+@keyframes portal-enter { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes portal-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes portal-line { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .login-card { display: flex; flex-direction: column; justify-content: center; width: 100%; max-width: none; padding: 45px 48px; border: 0; border-radius: 0; box-shadow: none; }
 .login-card .logo-mark { background: #111318; color: #fff; }
 .login-brand { margin-bottom: 20px; }
@@ -163,6 +185,12 @@ tbody tr:hover { background: #f8faff; }
 .login-brand h1 { color: #17191d; font-size: 27px; }
 .login-copy { margin-bottom: 26px; }
 .login-footer { margin-top: 30px; }
+@media (prefers-reduced-motion: reduce) {
+  .login-layout, .login-intro-brand, .login-intro-eyebrow, .login-intro h2,
+  .login-intro > p:not(.login-intro-note), .login-feature-list, .login-card,
+  .login-intro::after { animation: none; }
+  .login-feature-list > div { transition: none; }
+}
 
 @media (max-width: 800px) {
   .login-layout { grid-template-columns: 1fr; max-width: 520px; }
@@ -170,6 +198,7 @@ tbody tr:hover { background: #f8faff; }
   .login-intro-eyebrow { margin-top: 26px; }
   .login-intro h2 { max-width: none; font-size: 28px; }
   .login-feature-list, .login-intro-note { display: none; }
+  .login-intro::after { left: 30px; bottom: 14px; }
   .login-card { padding: 32px 30px 38px; }
 }
 @media (max-width: 480px) {
@@ -177,6 +206,9 @@ tbody tr:hover { background: #f8faff; }
   .login-layout { min-height: 100vh; border: 0; border-radius: 0; }
   .login-intro { padding: 26px 23px; }
   .login-intro h2 { font-size: 25px; }
+  .login-intro-brand .brand-product { font-size: 14px; }
+  .login-intro-brand .paytm-wordmark { width: 56px; }
+  .login-intro::after { left: 23px; }
   .login-card { padding: 28px 23px 38px; }
 }
 

@@ -38,6 +38,19 @@ test("tab navigation resets scroll and report download is emphasized accessibly"
   assert.match(theme, /prefers-reduced-motion: reduce/);
 });
 
+test("sign-in portal opening motion is finite and respects reduced motion", () => {
+  const theme = fs.readFileSync(path.join(ROOT, "reference-theme.css"), "utf8");
+  assert.match(theme, /@keyframes portal-enter/);
+  assert.match(theme, /\.login-layout \{ animation: portal-enter [^;]+ both; \}/);
+  assert.match(theme, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.login-intro::after \{ animation: none; \}/);
+});
+
+test("Paytm collaboration lockup uses a local logo with accessible text", () => {
+  assert.match(indexHtml, /Merchant Intelligence<\/span><span class="brand-times"/);
+  assert.equal((indexHtml.match(/src="assets\/paytm-logo\.svg" alt="Paytm"/g) || []).length, 2);
+  assert.match(fs.readFileSync(path.join(ROOT, "assets", "paytm-logo.svg"), "utf8"), /<svg/);
+});
+
 test("panel demo sample is downloadable and wired to the importer", () => {
   assert.match(indexHtml, /id="loadPanelDemoBtn"/);
   assert.match(indexHtml, /demo\/panel_demo_electronics\.csv/);
