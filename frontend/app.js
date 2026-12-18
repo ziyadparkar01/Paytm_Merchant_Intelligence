@@ -2258,29 +2258,6 @@ async function handleCsvUpload() {
   }
 }
 
-async function loadPanelDemoCsv() {
-  const button = document.getElementById("loadPanelDemoBtn");
-  const status = document.getElementById("panelDemoStatus");
-  if (button) button.disabled = true;
-  if (status) status.textContent = "Loading sample transactions...";
-  try {
-    const sample = await fetch("demo/panel_demo_electronics.csv");
-    if (!sample.ok) throw new Error("Sample CSV could not be downloaded.");
-    const data = await sample.blob();
-    const form = new FormData();
-    form.append("file", data, "panel_demo_electronics.csv");
-    const result = await apiRequest("/transactions/import", { method: "POST", body: form });
-    state.copilot.lastImportResult = result;
-    renderValidationCard(result, state.copilot.status || null);
-    if (status) status.textContent = `${result.importedCount ?? result.insertedCount ?? "Sample"} transactions loaded. Run analysis below.`;
-    await loadDashboard();
-  } catch (error) {
-    if (status) status.textContent = `Could not load sample: ${error.message}`;
-  } finally {
-    if (button) button.disabled = false;
-  }
-}
-
 async function loadDashboard() {
   try {
     const [dashboard, insights, periodMetrics, smartAnalytics, reconciliation] = await Promise.all([
@@ -2339,7 +2316,6 @@ const VIEW_META = {
   transactions: { eyebrow: "EXPLORER", title: "Transactions" },
   "ai-studio": { eyebrow: "FINANCIAL INSIGHTS", title: "Transaction Chat" },
   "growth-desk": { eyebrow: "PAYTM GROWTH DESK", title: "Merchant Opportunity & Engagement Desk" },
-  "demo-gallery": { eyebrow: "SYNTHETIC DATASET PACK", title: "Explore Demo Datasets" },
 };
 
 function activateView(viewName) {
@@ -2366,9 +2342,6 @@ function activateView(viewName) {
   }
   if (targetView === "growth-desk" && state.session?.token) {
     loadGrowthDesk();
-  }
-  if (targetView === "demo-gallery") {
-    renderDemoGallery();
   }
   closeMobileNav();
   window.scrollTo?.(0, 0);
@@ -2610,7 +2583,6 @@ document.getElementById("grantConsentBtn")?.addEventListener("click", handleGran
 document.getElementById("withdrawConsentBtn")?.addEventListener("click", handleWithdrawConsent);
 document.getElementById("runCopilotBtn")?.addEventListener("click", handleRunCopilot);
 document.getElementById("uploadCsvBtn")?.addEventListener("click", handleCsvUpload);
-document.getElementById("loadPanelDemoBtn")?.addEventListener("click", loadPanelDemoCsv);
 document.getElementById("uploadPostCsvBtn")?.addEventListener("click", () => handlePostInterventionUpload());
 document.getElementById("measureImpactBtn")?.addEventListener("click", () => handleMeasureImpact());
 
@@ -3328,62 +3300,5 @@ document.getElementById("gdTableBody")?.addEventListener("click", (event) => {
   updateGrowthEngagement(button.dataset.merchantId, button.dataset.opportunity,
       button.dataset.productFit, button.dataset.growthAction).finally(() => { button.disabled = false; });
 });
-
-const DEMO_GALLERY_ITEMS = [
-  { key: "healthy_high_paytm", scenarioKey: "HEALTHY_MERCHANT", file: "../demo-data/merchants/healthy_high_paytm.csv", merchantName: "FreshBasket Kirana (Synthetic)", scenario: "Healthy High Paytm Share", dateRange: "2026-10-20 to 2026-11-15", txCount: 45, coverage: "100%", focus: "Retention & NO_ACTION_REQUIRED" },
-  { key: "high_volume_low_paytm", scenarioKey: "UPI_OPPORTUNITY_MERCHANT", file: "../demo-data/merchants/high_volume_low_paytm.csv", merchantName: "SpiceRoute Bistro (Synthetic)", scenario: "High Volume / Low Paytm Share", dateRange: "2026-10-20 to 2026-11-15", txCount: 50, coverage: "100%", focus: "Payment Share Growth" },
-  { key: "unknown_provider", scenarioKey: "HIGH_TICKET_RISK_MERCHANT", file: "../demo-data/merchants/unknown_provider.csv", merchantName: "StyleHub Apparel (Synthetic)", scenario: "Incomplete Provider Attribution", dateRange: "2026-10-20 to 2026-11-13", txCount: 40, coverage: "25%", focus: "Coverage Gating & UNKNOWN Handling" },
-  { key: "card_opportunity", scenarioKey: "PAYMENT_FAILURE_MERCHANT", file: "../demo-data/merchants/card_opportunity.csv", merchantName: "VoltTech Electronics (Synthetic)", scenario: "High Card & POS Opportunity", dateRange: "2026-10-20 to 2026-11-14", txCount: 44, coverage: "100%", focus: "POS / Card Acceptance & MDR Simulation" },
-  { key: "high_ticket_failure", scenarioKey: "HIGH_TICKET_RISK_MERCHANT", file: "../demo-data/merchants/high_ticket_failure.csv", merchantName: "OakCraft Furniture (Synthetic)", scenario: "High-Ticket Checkout Failures", dateRange: "2026-10-20 to 2026-11-15", txCount: 48, coverage: "100%", focus: "PG Super Router & Limit Failures" },
-  { key: "settlement_delay", scenarioKey: "SETTLEMENT_DELAY_MERCHANT", file: "../demo-data/merchants/settlement_delay.csv", merchantName: "CarePlus Pharmacy (Synthetic)", scenario: "Settlement Delays & Pending Hold", dateRange: "2026-10-20 to 2026-11-14", txCount: 42, coverage: "100%", focus: "Settlement SLA & Reconciliation" },
-  { key: "no_action_required", scenarioKey: "HEALTHY_MERCHANT", file: "../demo-data/merchants/no_action_required.csv", merchantName: "DailyDairy Essentials (Synthetic)", scenario: "100% Healthy Acceptance", dateRange: "2026-10-20 to 2026-11-14", txCount: 40, coverage: "100%", focus: "NO_ACTION_REQUIRED Benchmark" },
-];
-
-function renderDemoGallery() {
-  const grid = document.getElementById("demoGalleryGrid");
-  if (!grid) return;
-  grid.innerHTML = DEMO_GALLERY_ITEMS.map((item) => `
-    <div class="mix-subcard">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-        <strong>${escapeHtml(item.merchantName)}</strong>
-        <span class="badge badge-neutral">${item.txCount} txns</span>
-      </div>
-      <div class="muted" style="margin-top:4px;"><strong>Scenario:</strong> ${escapeHtml(item.scenario)}</div>
-      <div class="muted"><strong>Dates:</strong> ${escapeHtml(item.dateRange)} &middot; <strong>Coverage:</strong> ${escapeHtml(item.coverage)}</div>
-      <div class="muted" style="margin-bottom:8px;"><strong>Focus:</strong> ${escapeHtml(item.focus)}</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <a class="btn-secondary" href="${escapeHtml(item.file)}" download>Download CSV</a>
-        <button class="btn-primary-sm" type="button" onclick="loadGalleryScenario('${escapeHtml(item.scenarioKey)}')">Load into Workspace</button>
-      </div>
-    </div>`).join("");
-}
-
-async function loadGalleryScenario(scenarioKey) {
-  const statusEl = document.getElementById("demoGalleryStatus");
-  if (statusEl) {
-    statusEl.className = "muted status-loading";
-    statusEl.textContent = `Loading synthetic scenario ${scenarioKey}...`;
-  }
-  try {
-    const res = await apiRequest(`/demo/scenarios/${encodeURIComponent(scenarioKey)}/load`, { method: "POST" });
-    if (state.session?.user) {
-      state.session.user.activeMerchantId = res.merchantId;
-      state.session.user.merchantName = res.merchantName;
-      saveSession(state.session);
-      applyUserProfile(state.session.user);
-    }
-    if (statusEl) {
-      statusEl.className = "muted status-success";
-      statusEl.textContent = `${res.message} [${res.dataLabel}]`;
-    }
-    await loadDashboard();
-    activateView("copilot");
-  } catch (err) {
-    if (statusEl) {
-      statusEl.className = "muted status-error";
-      statusEl.textContent = `Could not load scenario: ${err.message}`;
-    }
-  }
-}
 
 initializeApp();

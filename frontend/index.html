@@ -92,7 +92,6 @@
       <span class="nav-section-label">MORE TOOLS</span>
       <a href="#tools" data-view-target="tools"><span class="nav-icon"><svg><use href="#i-sliders"/></svg></span> Payment tools</a>
       <a href="#growth-desk" data-view-target="growth-desk"><span class="nav-icon"><svg><use href="#i-target"/></svg></span><span data-i18n="nav_growth_desk">Growth Desk</span></a>
-      <a href="#demo-gallery" data-view-target="demo-gallery"><span class="nav-icon"><svg><use href="#i-folder"/></svg></span><span data-i18n="nav_demo_gallery">Explore Demo Datasets</span></a>
     </nav>
     <div class="sidebar-account">
       <div class="merchant-profile">
@@ -130,14 +129,6 @@
 
     <div class="view-section active-view" data-view="copilot">
       <div class="workflow-intro"><span class="workflow-kicker">1 OF 3 · START</span><h2>Start with your transactions</h2><p>Grant consent, upload a statement, then run the analysis.</p></div>
-      <div class="demo-quickstart">
-        <div><span class="demo-quickstart-label">PANEL DEMO · SYNTHETIC</span><strong>Try the electronics merchant story</strong><span>72 transactions · high-value UPI failures · mixed providers</span></div>
-        <div class="demo-quickstart-actions">
-          <button id="loadPanelDemoBtn" class="btn-primary-sm" type="button">Load sample data</button>
-          <a class="btn-secondary" href="demo/panel_demo_electronics.csv" download="panel_demo_electronics.csv">Download CSV</a>
-        </div>
-      </div>
-      <div id="panelDemoStatus" class="muted" role="status" aria-live="polite"></div>
       <div class="journey-stepper" id="journeyStepper">
         <div class="workflow-stage" data-stage="1">
           <div class="workflow-stage-head"><span class="stage-kicker">STAGE 1</span><strong>Understand</strong></div>
@@ -425,7 +416,7 @@
           <span id="paymentMixCoverageBadge" class="badge badge-neutral">COVERAGE: —</span>
         </div>
         <div id="copilotPaymentMixBody">
-          <div class="muted">Upload a ledger or load a scenario to inspect payment method vs. provider share and attribution coverage.</div>
+          <div class="muted">Upload a ledger to inspect payment method vs. provider share and attribution coverage.</div>
         </div>
       </section>
 
@@ -875,23 +866,6 @@
             </tbody>
           </table>
         </div>
-      </section>
-    </div>
-
-    <div class="view-section" data-view="demo-gallery" id="demoGalleryView">
-      <section class="panel">
-        <div class="panel-head">
-          <div>
-            <small>SYNTHETIC DEMONSTRATION DATA &middot; REPRODUCIBLE CSV PACK</small>
-            <h2 data-i18n="nav_demo_gallery">Explore Demo Datasets</h2>
-          </div>
-          <span class="badge badge-pending">SYNTHETIC DEMONSTRATION DATA</span>
-        </div>
-        <p class="muted" style="margin-bottom:14px;">
-          Download deterministic CSV ledgers from <code>demo-data/</code> or load a profile into your isolated <code>SYNTH_</code> workspace.
-        </p>
-        <div id="demoGalleryStatus" class="muted" style="margin-bottom:10px;" role="status" aria-live="polite"></div>
-        <div id="demoGalleryGrid" class="mix-split-grid"></div>
       </section>
     </div>
 

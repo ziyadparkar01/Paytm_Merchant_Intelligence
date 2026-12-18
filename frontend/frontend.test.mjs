@@ -53,13 +53,11 @@ test("Paytm collaboration lockup uses a local logo with accessible text", () => 
   assert.doesNotMatch(indexHtml, /class="logo-mark">P<\/div>/);
 });
 
-test("panel demo sample is downloadable and wired to the importer", () => {
-  assert.match(indexHtml, /id="loadPanelDemoBtn"/);
-  assert.match(indexHtml, /demo\/panel_demo_electronics\.csv/);
-  assert.match(appJs, /async function loadPanelDemoCsv\(/);
-  const served = fs.readFileSync(path.join(ROOT, "demo", "panel_demo_electronics.csv"));
-  const source = fs.readFileSync(path.join(ROOT, "..", "demo-data", "merchants", "panel_demo_electronics.csv"));
-  assert.deepEqual(served, source);
+test("demo datasets are removed from the customer website while transaction upload remains", () => {
+  assert.doesNotMatch(indexHtml, /Explore Demo Datasets|demo-gallery|loadPanelDemoBtn|PANEL DEMO/);
+  assert.doesNotMatch(appJs, /loadPanelDemoCsv|renderDemoGallery|loadGalleryScenario|demo-gallery/);
+  assert.match(indexHtml, /id="csvFileInput"/);
+  assert.match(indexHtml, /data-view="copilot"/);
 });
 
 test("merchant journey has separate start, insight, decision, and tools views", () => {
@@ -635,16 +633,13 @@ test("renders Phase 5 payment mix, opportunity score, weekly summary, MDR simula
   assert.match(elements.get("mdrSimResult").innerHTML, /N\/A/);
 });
 
-test("Phase 6 UI renders payment mix flows, opportunity AI trace & benefits, rate card table, demo gallery, and PMI_I18N nav keys", () => {
+test("Phase 6 UI renders payment mix flows, opportunity AI trace & benefits, rate card table, and PMI_I18N nav keys", () => {
   const { sandbox, elements } = makeDomHarness();
   const i18nJs = fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8");
   vm.runInContext(i18nJs, sandbox);
   const i18n = sandbox.window.PMI_I18N;
   assert.ok(i18n.I18N_DICT.en.nav_growth_desk);
-  assert.ok(i18n.I18N_DICT.en.nav_demo_gallery);
   assert.ok(i18n.I18N_DICT.hi.nav_growth_desk);
-  assert.ok(i18n.I18N_DICT.hi.nav_demo_gallery);
   assert.ok(i18n.I18N_DICT.kn.nav_growth_desk);
-  assert.ok(i18n.I18N_DICT.kn.nav_demo_gallery);
 });
 
