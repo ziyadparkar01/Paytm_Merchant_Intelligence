@@ -90,17 +90,17 @@
     </header>
 
     <div class="view-section active-view" data-view="copilot">
-      <section class="panel" id="demoScenarioBar" style="margin-bottom:14px;">
-        <div class="panel-head" style="margin-bottom:8px;">
+      <section class="panel" id="demoScenarioBar" style="margin-bottom:16px;">
+        <div class="panel-head" style="margin-bottom:10px;">
           <div>
-            <small>SYNTHETIC DEMONSTRATION DATA &middot; REPRODUCIBLE SCENARIOS</small>
-            <h3>Demo Merchant Scenarios &amp; Report Export</h3>
+            <small>SYNTHETIC DEMO SCENARIOS</small>
+            <h3>Test Scenarios &amp; PDF Report</h3>
           </div>
-          <span class="badge badge-neutral">SYNTHETIC MODE READY</span>
+          <span class="badge badge-neutral">SYNTHETIC MODE</span>
         </div>
         <div class="demo-bar-controls">
           <select id="demoScenarioSelect" aria-label="Select synthetic merchant scenario">
-            <option value="">Select a synthetic merchant scenario...</option>
+            <option value="">Choose a merchant scenario...</option>
           </select>
           <button id="loadDemoScenarioBtn" class="btn-primary-sm" type="button">Load Scenario Data</button>
           <button id="downloadPostDemoCsvBtn" class="btn-secondary hidden" type="button">Download Post-Intervention CSV</button>
@@ -111,9 +111,9 @@
             <strong id="demoSelectedMerchantName">No scenario selected</strong>
             <span id="demoScenarioCategory" class="badge badge-info">Synthetic Profile</span>
           </div>
-          <p id="demoScenarioDesc" class="muted">Select a synthetic merchant profile to load reproducible ledger data and test Copilot insights.</p>
+          <p id="demoScenarioDesc" class="muted">Pick a synthetic profile to load sample ledger data and inspect Copilot insights.</p>
         </div>
-        <div id="demoScenarioStatus" class="muted" style="margin-top:8px;" role="status" aria-live="polite"></div>
+        <div id="demoScenarioStatus" class="muted" style="margin-top:6px;" role="status" aria-live="polite"></div>
       </section>
 
       <div class="journey-stepper" id="journeyStepper">
@@ -158,21 +158,21 @@
           <div id="consentFormWrap">
             <label class="consent-check">
               <input id="consentAnalysis" type="checkbox">
-              <span>Analyze my uploaded Paytm/bank ledger to measure &gt;&#8377;1L/month UPI eligibility and &gt;&#8377;2,000 transaction patterns.</span>
+              <span><strong>Ledger analysis:</strong> Measure &gt;&#8377;1L/month UPI eligibility and &gt;&#8377;2,000 transaction patterns.</span>
             </label>
             <label class="consent-check">
               <input id="consentAiAnon" type="checkbox">
-              <span>Process strictly anonymized telemetry via AI Copilot (zero raw customer names, phones, or VPAs leave the server).</span>
+              <span><strong>Anonymized telemetry:</strong> Keep raw customer names, phones, and VPAs on the server.</span>
             </label>
             <label class="consent-check">
               <input id="consentActions" type="checkbox">
-              <span>Recommend one RBI/NPCI-compliant retention action (never customer surcharges or bill splitting) for my approval.</span>
+              <span><strong>Action recommendations:</strong> Suggest compliant retention actions for my explicit approval.</span>
             </label>
             <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
               <button id="grantConsentBtn" class="btn-primary-sm" type="button">Grant DPDP Consent &amp; Continue</button>
               <span id="consentStatusMsg" class="muted"></span>
             </div>
-            <div id="consentWithdrawalNote" class="consent-meta-note">Data is isolated to your workspace. You can withdraw consent and erase uploaded data at any time.</div>
+            <div id="consentWithdrawalNote" class="consent-meta-note">Workspace-isolated. Withdraw consent and erase data anytime.</div>
           </div>
           <div id="consentGrantedBox" class="env-sync-box hidden" style="margin-top:8px;">
             <div>
@@ -192,15 +192,14 @@
             <span id="uploadCountBadge" class="badge badge-neutral">0 rows</span>
           </div>
           <p class="muted" style="margin-bottom:10px;">
-            Upload your merchant CSV export (or PDF statement). Files are isolated to your workspace and gated by DPDP consent.
+            Upload a merchant CSV or PDF statement into your consent-gated workspace.
           </p>
-          <div id="uploadConsentGateNote" class="upload-gate-note" role="status">Upload is unavailable until you grant Merchant Data Consent.</div>
+          <div id="uploadConsentGateNote" class="upload-gate-note" role="status">Grant Merchant Data Consent to enable uploads.</div>
           <div id="csvDropzone" class="csv-box">
             <label for="csvFileInput" class="csv-drop-hint">
-              <span class="csv-drop-title">Click to choose a <strong>.csv</strong> or <strong>.pdf</strong> statement, or drag &amp; drop</span>
-              <span id="csvFileLabel" class="muted">No file selected &middot; Accepted: <strong>.csv</strong>, <strong>.pdf</strong> &middot; Max <strong>10 MB</strong> &middot; Up to <strong>2,000 rows</strong></span>
+              <span class="csv-drop-title">Choose a <strong>.csv</strong> or <strong>.pdf</strong> statement, or drag &amp; drop</span>
+              <span id="csvFileLabel" class="muted">No file selected &middot; .csv or .pdf &middot; Max 10 MB &middot; Up to 2,000 rows</span>
             </label>
-            <div class="csv-limits-note muted" style="font-size:12px;margin-top:4px;">Supported formats: <strong>.csv</strong>, <strong>.pdf</strong> &middot; Max file size: <strong>10 MB</strong> &middot; Row limit: <strong>2,000 rows</strong></div>
             <input id="csvFileInput" type="file" accept=".pdf,.csv,application/pdf,text/csv" class="hidden">
             <div class="csv-controls">
               <button id="uploadCsvBtn" class="btn-primary-sm" type="button">Upload Transactions</button>

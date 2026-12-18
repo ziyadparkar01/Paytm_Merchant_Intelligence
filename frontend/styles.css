@@ -663,6 +663,7 @@ summary:focus-visible,
   color: var(--color-text);
   margin: 8px 0 6px;
   letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Analytics Grid */
