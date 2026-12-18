@@ -109,6 +109,7 @@ function applyUserProfile(user) {
 
   nameEl.textContent = user.fullName || user.merchantName || "Workspace";
   emailEl.textContent = user.email || "";
+  emailEl.title = user.email || "";
   initialsEl.textContent = initialsFor(user.fullName || user.merchantName);
 
   const badgeEl = document.getElementById("activeMerchantBadge");
@@ -1038,6 +1039,17 @@ function updateJourneyStepper(consent, copilotStatus, recommendations) {
       pill.classList.add(stepStates[stepNum]);
     }
   });
+
+  const stageMap = { 1: [1, 2, 3], 2: [4, 5, 6, 7], 3: [8, 9] };
+  stepper.querySelectorAll(".workflow-stage").forEach((stageEl) => {
+    const steps = stageMap[stageEl.dataset.stage] || [];
+    const allDone = steps.length > 0 && steps.every((s) => stepStates[s] === "done");
+    const hasActiveOrDone = steps.some((s) => stepStates[s] === "active" || stepStates[s] === "done");
+    stageEl.classList.remove("is-done", "is-active", "is-upcoming");
+    if (allDone) stageEl.classList.add("is-done");
+    else if (hasActiveOrDone) stageEl.classList.add("is-active");
+    else stageEl.classList.add("is-upcoming");
+  });
 }
 
 function renderConsentCard(consent) {
@@ -1071,6 +1083,8 @@ function renderConsentCard(consent) {
   if (uploadBtn) {
     uploadBtn.disabled = !active;
   }
+  document.getElementById("uploadConsentGateNote")?.classList.toggle("hidden", active);
+  document.getElementById("csvDropzone")?.classList.toggle("is-locked", !active);
 }
 
 function renderCopilotStatus(consent, status, recommendations) {
@@ -2300,6 +2314,21 @@ function activateView(viewName) {
     salesChart?.resize();
     mixChart?.resize();
   }
+  closeMobileNav();
+}
+
+function setMobileNavOpen(open) {
+  const sidebar = document.querySelector?.(".sidebar");
+  const backdrop = document.getElementById("sidebarBackdrop");
+  const toggle = document.getElementById("mobileNavToggle");
+  if (!sidebar) return;
+  sidebar.classList.toggle("is-open", open);
+  backdrop?.classList.toggle("hidden", !open);
+  toggle?.setAttribute?.("aria-expanded", open ? "true" : "false");
+}
+
+function closeMobileNav() {
+  setMobileNavOpen(false);
 }
 
 function escapeRegex(str) {
@@ -2608,6 +2637,14 @@ document.getElementById("nextPage").addEventListener("click", () => {
 });
 
 document.getElementById("askForm").addEventListener("submit", handleAssistantSubmit);
+document.getElementById("mobileNavToggle")?.addEventListener("click", () => {
+  const sidebar = document.querySelector?.(".sidebar");
+  setMobileNavOpen(!sidebar?.classList.contains("is-open"));
+});
+document.getElementById("sidebarBackdrop")?.addEventListener("click", closeMobileNav);
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeMobileNav();
+});
 document.getElementById("demoLoginBtn")?.addEventListener("click", handleDemoLogin);
 document.getElementById("loadDemoScenarioBtn")?.addEventListener("click", handleLoadDemoScenario);
 document.getElementById("downloadPostDemoCsvBtn")?.addEventListener("click", handleDownloadDemoPostCsv);
@@ -2640,9 +2677,18 @@ function renderDemoScenarioBar(scenarios, consent) {
 function updateDemoPostCsvButton() {
   const select = document.getElementById("demoScenarioSelect");
   const dlBtn = document.getElementById("downloadPostDemoCsvBtn");
+  const nameEl = document.getElementById("demoSelectedMerchantName");
+  const catEl = document.getElementById("demoScenarioCategory");
+  const descEl = document.getElementById("demoScenarioDesc");
   if (!select || !dlBtn) return;
   const chosen = (state.copilot.demoScenarios || []).find((s) => s.key === select.value);
   dlBtn.classList.toggle("hidden", !chosen?.hasPostInterventionCsv);
+  if (nameEl) nameEl.textContent = chosen ? chosen.merchantName : "No scenario selected";
+  if (catEl) catEl.textContent = chosen ? (chosen.profileType || "Synthetic Profile") : "Synthetic Profile";
+  if (descEl) {
+    descEl.textContent = chosen?.description
+      || "Select a synthetic merchant profile to load reproducible ledger data and test Copilot insights.";
+  }
 }
 
 function renderMerchantAlerts(alerts) {
@@ -2689,10 +2735,16 @@ async function handleLoadDemoScenario() {
   const statusEl = document.getElementById("demoScenarioStatus");
   const key = select?.value;
   if (!key) {
-    if (statusEl) statusEl.textContent = "Please choose a synthetic merchant scenario first.";
+    if (statusEl) {
+      statusEl.className = "muted status-error";
+      statusEl.textContent = "Please choose a synthetic merchant scenario first.";
+    }
     return;
   }
-  if (statusEl) statusEl.textContent = "Loading deterministic synthetic ledger...";
+  if (statusEl) {
+    statusEl.className = "muted status-loading";
+    statusEl.textContent = "Loading deterministic synthetic ledger...";
+  }
   try {
     const res = await apiRequest(`/demo/scenarios/${encodeURIComponent(key)}/load`, { method: "POST" });
     if (state.session?.user) {
@@ -2701,10 +2753,16 @@ async function handleLoadDemoScenario() {
       saveSession(state.session);
       applyUserProfile(state.session.user);
     }
-    if (statusEl) statusEl.textContent = `${res.message} [${res.dataLabel}]`;
+    if (statusEl) {
+      statusEl.className = "muted status-success";
+      statusEl.textContent = `${res.message} [${res.dataLabel}]`;
+    }
     await loadDashboard();
   } catch (err) {
-    if (statusEl) statusEl.textContent = `Could not load scenario: ${err.message}`;
+    if (statusEl) {
+      statusEl.className = "muted status-error";
+      statusEl.textContent = `Could not load scenario: ${err.message}`;
+    }
   }
 }
 

@@ -58,23 +58,25 @@
         <div id="userInitials" class="user-initials">W</div>
         <div class="merchant-meta">
           <strong id="userName">Workspace</strong>
-          <small id="userEmail">Signed-in account</small>
+          <small id="userEmail" title="">Signed-in account</small>
         </div>
       </div>
       <button id="logoutBtn" class="btn-logout" type="button">Sign out</button>
     </div>
-    <nav id="sidebarNav">
+    <nav id="sidebarNav" aria-label="Primary navigation">
       <a class="active" href="#copilot" data-view-target="copilot"><span class="nav-icon">&#10024;</span> AI Copilot <span class="nav-pill-tag">CORE</span></a>
       <a href="#overview" data-view-target="overview"><span class="nav-icon">&#9635;</span> Overview</a>
       <a href="#analytics" data-view-target="analytics"><span class="nav-icon">&#9670;</span> Analytics</a>
       <a href="#transactions" data-view-target="transactions"><span class="nav-icon">&#9776;</span> Transactions</a>
       <a href="#ai-studio" data-view-target="ai-studio"><span class="nav-icon">&#128172;</span> Transaction Chat</a>
     </nav>
-    <small id="sidebarEnvNote" class="side-note">&#9679; DPDP &amp; RBI compliant workspace</small>
+    <small id="sidebarEnvNote" class="side-note">&#9679; Consent-controlled workspace</small>
   </aside>
+  <div id="sidebarBackdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
 
   <main id="overview">
     <header>
+      <button id="mobileNavToggle" class="mobile-nav-toggle" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="sidebarNav">&#9776;</button>
       <div>
         <small id="pageViewEyebrow">PAYTM MERCHANT COPILOT</small>
         <h1 id="pageViewTitle">AI Retention Copilot</h1>
@@ -104,19 +106,41 @@
           <button id="downloadPostDemoCsvBtn" class="btn-secondary hidden" type="button">Download Post-Intervention CSV</button>
           <button id="exportReportBtn" class="btn-secondary" type="button">Export Action &amp; Impact PDF</button>
         </div>
-        <div id="demoScenarioStatus" class="muted" style="margin-top:8px;"></div>
+        <div class="demo-scenario-meta">
+          <div class="demo-scenario-meta-head">
+            <strong id="demoSelectedMerchantName">No scenario selected</strong>
+            <span id="demoScenarioCategory" class="badge badge-info">Synthetic Profile</span>
+          </div>
+          <p id="demoScenarioDesc" class="muted">Select a synthetic merchant profile to load reproducible ledger data and test Copilot insights.</p>
+        </div>
+        <div id="demoScenarioStatus" class="muted" style="margin-top:8px;" role="status" aria-live="polite"></div>
       </section>
 
       <div class="journey-stepper" id="journeyStepper">
-        <div class="step-pill" data-step="1"><span>1</span> Upload Ledger</div>
-        <div class="step-pill" data-step="2"><span>2</span> Validation</div>
-        <div class="step-pill" data-step="3"><span>3</span> Run Analysis</div>
-        <div class="step-pill" data-step="4"><span>4</span> Business Answers</div>
-        <div class="step-pill" data-step="5"><span>5</span> Evidence</div>
-        <div class="step-pill" data-step="6"><span>6</span> Review Action</div>
-        <div class="step-pill" data-step="7"><span>7</span> Compare Options</div>
-        <div class="step-pill" data-step="8"><span>8</span> Approve / Decline</div>
-        <div class="step-pill" data-step="9"><span>9</span> Decision Recorded</div>
+        <div class="workflow-stage" data-stage="1">
+          <div class="workflow-stage-head"><span class="stage-kicker">STAGE 1</span><strong>Understand</strong></div>
+          <div class="workflow-stage-steps">
+            <div class="step-pill" data-step="1"><span>1</span> Upload Ledger</div>
+            <div class="step-pill" data-step="2"><span>2</span> Validation</div>
+            <div class="step-pill" data-step="3"><span>3</span> Run Analysis</div>
+          </div>
+        </div>
+        <div class="workflow-stage" data-stage="2">
+          <div class="workflow-stage-head"><span class="stage-kicker">STAGE 2</span><strong>Evaluate</strong></div>
+          <div class="workflow-stage-steps">
+            <div class="step-pill" data-step="4"><span>4</span> Business Answers</div>
+            <div class="step-pill" data-step="5"><span>5</span> Evidence</div>
+            <div class="step-pill" data-step="6"><span>6</span> Review Action</div>
+            <div class="step-pill" data-step="7"><span>7</span> Compare Options</div>
+          </div>
+        </div>
+        <div class="workflow-stage" data-stage="3">
+          <div class="workflow-stage-head"><span class="stage-kicker">STAGE 3</span><strong>Decide</strong></div>
+          <div class="workflow-stage-steps">
+            <div class="step-pill" data-step="8"><span>8</span> Approve / Decline</div>
+            <div class="step-pill" data-step="9"><span>9</span> Decision Recorded</div>
+          </div>
+        </div>
       </div>
 
       <div class="grid">
@@ -148,6 +172,7 @@
               <button id="grantConsentBtn" class="btn-primary-sm" type="button">Grant DPDP Consent &amp; Continue</button>
               <span id="consentStatusMsg" class="muted"></span>
             </div>
+            <div id="consentWithdrawalNote" class="consent-meta-note">Data is isolated to your workspace. You can withdraw consent and erase uploaded data at any time.</div>
           </div>
           <div id="consentGrantedBox" class="env-sync-box hidden" style="margin-top:8px;">
             <div>
@@ -169,17 +194,19 @@
           <p class="muted" style="margin-bottom:10px;">
             Upload your merchant CSV export (or PDF statement). Files are isolated to your workspace and gated by DPDP consent.
           </p>
+          <div id="uploadConsentGateNote" class="upload-gate-note" role="status">Upload is unavailable until you grant Merchant Data Consent.</div>
           <div id="csvDropzone" class="csv-box">
             <label for="csvFileInput" class="csv-drop-hint">
-              <span class="csv-drop-title">Click to choose a .csv or .pdf statement, or drag &amp; drop</span>
-              <span id="csvFileLabel" class="muted">No file selected &middot; .csv or .pdf (up to 2,000 rows, max 10 MB)</span>
+              <span class="csv-drop-title">Click to choose a <strong>.csv</strong> or <strong>.pdf</strong> statement, or drag &amp; drop</span>
+              <span id="csvFileLabel" class="muted">No file selected &middot; Accepted: <strong>.csv</strong>, <strong>.pdf</strong> &middot; Max <strong>10 MB</strong> &middot; Up to <strong>2,000 rows</strong></span>
             </label>
+            <div class="csv-limits-note muted" style="font-size:12px;margin-top:4px;">Supported formats: <strong>.csv</strong>, <strong>.pdf</strong> &middot; Max file size: <strong>10 MB</strong> &middot; Row limit: <strong>2,000 rows</strong></div>
             <input id="csvFileInput" type="file" accept=".pdf,.csv,application/pdf,text/csv" class="hidden">
             <div class="csv-controls">
               <button id="uploadCsvBtn" class="btn-primary-sm" type="button">Upload Transactions</button>
             </div>
-            <div id="csvStatusMsg" class="muted" style="margin-top:8px;"></div>
-            <div id="csvErrorList" class="csv-error-list hidden"></div>
+            <div id="csvStatusMsg" class="muted" style="margin-top:8px;" aria-live="polite"></div>
+            <div id="csvErrorList" class="csv-error-list hidden" role="alert" aria-live="polite"></div>
           </div>
         </section>
       </div>
