@@ -2183,12 +2183,13 @@ async function handleRunCopilot() {
   const statusEl = document.getElementById("copilotStatusMsg");
   const runBtn = document.getElementById("runCopilotBtn");
   if (runBtn) runBtn.disabled = true;
-  statusEl.textContent = "Sending strictly anonymized telemetry to AI Copilot...";
+  statusEl.textContent = "Analyzing your transaction data...";
   try {
     await apiRequest("/copilot/analyze", { method: "POST", timeoutMs: 35000 });
     await loadCopilotJourney();
+    activateView("insights");
     if (!statusEl.textContent) {
-      statusEl.textContent = "AI analysis complete. Review observed facts, hypotheses, and approve or decline below.";
+      statusEl.textContent = "Analysis complete.";
     }
   } catch (err) {
     statusEl.textContent = `AI Copilot halted: ${err.message}`;
@@ -2303,7 +2304,10 @@ async function loadDashboard() {
 }
 
 const VIEW_META = {
-  copilot: { eyebrow: "PAYTM MERCHANT COPILOT", title: "AI Retention Copilot" },
+  copilot: { eyebrow: "MERCHANT JOURNEY", title: "Start analysis" },
+  insights: { eyebrow: "MERCHANT JOURNEY", title: "Review insights" },
+  decision: { eyebrow: "MERCHANT JOURNEY", title: "Decide & track" },
+  tools: { eyebrow: "OPTIONAL TOOLS", title: "Payment tools" },
   overview: { eyebrow: "MERCHANT WORKSPACE", title: "Overview" },
   analytics: { eyebrow: "INTELLIGENCE", title: "Analytics & Reconciliation" },
   transactions: { eyebrow: "EXPLORER", title: "Transactions" },

@@ -160,7 +160,8 @@ public class MerchantGrowthDecisionEngine {
 
     // Materially integrate Tribuo predictions + reliability into opportunity & product ranking
     List<ProductFitOption> options = rankProductOptions(features, prediction, mix, reliability);
-    ProductFitOption topOption = options.get(0);
+    ProductFitOption topOption = options.stream().filter(ProductFitOption::eligible)
+        .findFirst().orElse(null);
 
     String selectedOpp;
     String recommendedAction;
@@ -179,7 +180,7 @@ public class MerchantGrowthDecisionEngine {
       costsAndRisks = "No intervention cost; risk of premature recommendation avoided.";
       nextAction = "Upload a more complete merchant CSV/PDF ledger.";
       trace.add("3. Reliability gate (" + reliability.name() + ") blocked commercial intervention -> INSUFFICIENT_DATA.");
-    } else if (reliability == PredictionReliability.LOW_CONFIDENCE && prediction.opportunityConfidence() < 0.75) {
+    } else if (reliability == PredictionReliability.LOW_CONFIDENCE || topOption == null) {
       selectedOpp = "INSUFFICIENT_DATA";
       recommendedAction = "DATA_QUALITY_REVIEW";
       merchantBenefit = "Resolve ledger gaps before committing to product or commercial changes.";
@@ -231,7 +232,10 @@ public class MerchantGrowthDecisionEngine {
         reliability.name(),
         selectedOpp,
         recommendedAction,
-        topOption.productName() + (topOption.requiresCatalogConfirmation() ? " [Requires catalog confirmation]" : ""),
+        "INSUFFICIENT_DATA".equals(selectedOpp) ? "No product recommended until data improves"
+            : "NO_ACTION_REQUIRED".equals(selectedOpp) ? "No product change needed"
+            : topOption.productName()
+                + (topOption.requiresCatalogConfirmation() ? " [Requires catalog confirmation]" : ""),
         merchantBenefit,
         paytmBenefit,
         costsAndRisks,

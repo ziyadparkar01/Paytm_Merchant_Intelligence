@@ -9,6 +9,16 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 const indexHtml = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const appJs = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
 
+test("merchant journey has separate start, insight, decision, and tools views", () => {
+  for (const view of ["copilot", "insights", "decision", "tools"]) {
+    assert.match(indexHtml, new RegExp(`data-view="${view}"`));
+    assert.match(indexHtml, new RegExp(`data-view-target="${view}"`));
+  }
+  assert.match(appJs, /activateView\("insights"\)/);
+  assert.match(indexHtml, /id="copilotActionReviewCard"/);
+  assert.match(indexHtml, /id="copilotImpactCard"/);
+});
+
 function makeDomHarness(fetchImpl) {
   const elements = new Map();
 

@@ -64,7 +64,10 @@
       <button id="logoutBtn" class="btn-logout" type="button">Sign out</button>
     </div>
     <nav id="sidebarNav" aria-label="Primary navigation">
-      <a class="active" href="#copilot" data-view-target="copilot"><span class="nav-icon">&#10024;</span> <span data-i18n="nav_copilot">AI Copilot</span> <span class="nav-pill-tag">CORE</span></a>
+      <a class="active" href="#copilot" data-view-target="copilot"><span class="nav-icon">&#10102;</span> Start analysis</a>
+      <a href="#insights" data-view-target="insights"><span class="nav-icon">&#10103;</span> Review insights</a>
+      <a href="#decision" data-view-target="decision"><span class="nav-icon">&#10104;</span> Decide &amp; track</a>
+      <a href="#tools" data-view-target="tools"><span class="nav-icon">&#9881;</span> Payment tools</a>
       <a href="#overview" data-view-target="overview"><span class="nav-icon">&#9635;</span> <span data-i18n="nav_overview">Overview</span></a>
       <a href="#analytics" data-view-target="analytics"><span class="nav-icon">&#9670;</span> <span data-i18n="nav_analytics">Analytics</span></a>
       <a href="#transactions" data-view-target="transactions"><span class="nav-icon">&#9776;</span> <span data-i18n="nav_transactions">Transactions</span></a>
@@ -97,6 +100,7 @@
     </header>
 
     <div class="view-section active-view" data-view="copilot">
+      <div class="workflow-intro"><span class="workflow-kicker">1 OF 3 · START</span><h2>Start with your transactions</h2><p>Grant consent, upload a statement, then run the analysis.</p></div>
       <div class="journey-stepper" id="journeyStepper">
         <div class="workflow-stage" data-stage="1">
           <div class="workflow-stage-head"><span class="stage-kicker">STAGE 1</span><strong>Understand</strong></div>
@@ -262,6 +266,11 @@
         </div>
       </section>
 
+      <div class="workflow-next"><button type="button" class="btn-primary-sm" data-view-target="insights">Review insights &rarr;</button></div>
+    </div>
+    <div class="view-section" data-view="insights">
+      <div class="workflow-intro"><span class="workflow-kicker">2 OF 3 · REVIEW</span><h2>Understand the opportunity</h2><p>Check the business answer and its supporting evidence before deciding.</p></div>
+
       <section class="panel hidden" id="copilotBusinessAnswersCard">
         <div class="panel-head">
           <div>
@@ -283,6 +292,11 @@
         </div>
         <div id="copilotEvidenceBody"></div>
       </section>
+
+      <div class="workflow-next"><button type="button" class="btn-primary-sm" data-view-target="decision">Review action &rarr;</button></div>
+    </div>
+    <div class="view-section" data-view="decision">
+      <div class="workflow-intro"><span class="workflow-kicker">3 OF 3 · DECIDE</span><h2>Choose your next step</h2><p>Compare options, approve or decline, and track the result.</p></div>
 
       <section class="panel hidden" id="copilotActionReviewCard">
         <div class="panel-head">
@@ -355,6 +369,11 @@
           <div id="impactHistorySection" class="impact-subsection"></div>
         </div>
       </section>
+
+      <div class="workflow-next"><button type="button" class="btn-secondary" data-view-target="tools">Explore payment tools &rarr;</button></div>
+    </div>
+    <div class="view-section" data-view="tools">
+      <div class="workflow-intro"><span class="workflow-kicker">OPTIONAL · EXPLORE</span><h2>Explore your payment mix</h2><p>Review channels, test a fee scenario, and export a report.</p></div>
 
       <section class="panel hidden" id="copilotPaymentMixCard">
         <div class="panel-head">

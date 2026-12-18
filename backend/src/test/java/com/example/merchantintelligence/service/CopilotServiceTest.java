@@ -21,6 +21,7 @@ import com.example.merchantintelligence.repository.TransactionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -121,6 +122,33 @@ class CopilotServiceTest {
             new BigDecimal("3800.00"), BigDecimal.ZERO, new BigDecimal("3800.00"),
             "SUCCESS", null, "SETTLED", "SET-12", now.minusDays(1), now)
     );
+  }
+
+  @Test
+  void monthlyScenarioExcludesOldPeakMonthAndOldLargeTickets() {
+    MerchantUser user = new MerchantUser(
+        SUB, "shop@example.com", "Shop Owner", null, "Test Shop", "GOOGLE",
+        LocalDateTime.now(), LocalDateTime.now());
+    user.switchActiveMerchant(MID, "Test Shop");
+    LocalDateTime now = LocalDateTime.now();
+    List<Transaction> ledger = new ArrayList<>();
+    ledger.add(new Transaction(MID, "OLD-1", "Buyer A", "UPI", "PAYTM_UPI_QR",
+        new BigDecimal("150000.00"), BigDecimal.ZERO, new BigDecimal("150000.00"),
+        "SUCCESS", null, "SETTLED", "SET-OLD", now.minusDays(80), now.minusDays(79)));
+    for (int i = 0; i < 5; i++) {
+      ledger.add(new Transaction(MID, "NEW-" + i, "Buyer " + i, "UPI", "PAYTM_UPI_QR",
+          new BigDecimal("1000.00"), BigDecimal.ZERO, new BigDecimal("1000.00"),
+          "SUCCESS", null, "SETTLED", "SET-" + i, now.minusDays(i), now.minusDays(i).plusHours(1)));
+    }
+    when(consentRepo.findByOwnerSub(SUB)).thenReturn(Optional.of(activeConsent()));
+    when(userRepo.findByGoogleSub(SUB)).thenReturn(Optional.of(user));
+    when(txRepo.findByMerchantIdOrderByTransactionTimeDesc(MID)).thenReturn(ledger);
+    when(recRepo.save(any(CopilotRecommendation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+    CopilotRecommendationResponse result = copilotService.analyzeAndRecommend(SUB);
+    assertThat(result.eligibleAbove1L()).isFalse();
+    assertThat(result.monthlyUpiVolume()).isEqualByComparingTo("5000.00");
+    assertThat(result.projectedMdrCost()).isEqualByComparingTo("0.00");
   }
 
   @Test

@@ -36,6 +36,8 @@ These are capabilities of this prototype. The documents in `docs/` discuss possi
 
 ## What the app does
 
+The main merchant journey is split into **Start analysis**, **Review insights**, and **Decide & track**. **Payment tools** holds the optional payment-mix, MDR, weekly review, and model-transparency panels. The sidebar provides direct access to each stage.
+
 1. **Authentication and consent.** Google sign-in or a configurable synthetic demo login creates a session. The consent API records permission before data processing and supports withdrawal and workspace erasure.
 2. **Transaction import.** Upload CSV or PDF to `POST /api/transactions/import`. The import service validates records and reports rejected rows. Records are scoped to the signed-in workspace.
 3. **Merchant analytics.** Overview, transactions, analytics, reconciliation, payment mix, and weekly review use backend data. Payment method, payment provider, and payment flow are separate dimensions. Low provider attribution coverage prevents a strong Paytm-share claim.

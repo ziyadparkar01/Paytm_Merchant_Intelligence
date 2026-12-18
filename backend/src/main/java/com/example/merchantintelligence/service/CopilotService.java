@@ -798,30 +798,30 @@ public class CopilotService {
         .map(Transaction::getAmount)
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-    BigDecimal peakMonthUpi = upiSuccess.stream()
-        .filter(t -> t.getTransactionTime() != null)
-        .collect(Collectors.groupingBy(
-            t -> YearMonth.from(t.getTransactionTime()),
-            Collectors.reducing(BigDecimal.ZERO, Transaction::getAmount, BigDecimal::add)))
-        .values().stream()
-        .max(BigDecimal::compareTo)
-        .orElse(BigDecimal.ZERO);
-
-    BigDecimal monthlyUpiVolume = trailing30Upi.max(peakMonthUpi).setScale(2, RoundingMode.HALF_UP);
+    BigDecimal monthlyUpiVolume = trailing30Upi.setScale(2, RoundingMode.HALF_UP);
     boolean eligibleAbove1L = monthlyUpiVolume.compareTo(MONTHLY_ELIGIBILITY_THRESHOLD) >= 0;
 
     // Successful large UPI tickets are exposure only, never recoverable / at-risk volume.
     BigDecimal largeUpiExposureInr = upiSuccess.stream()
+        .filter(t -> t.getTransactionTime() != null
+            && !t.getTransactionTime().toLocalDate().isBefore(window30Start)
+            && !t.getTransactionTime().toLocalDate().isAfter(latestDate))
         .filter(t -> t.getAmount().compareTo(LARGE_UPI_TICKET_THRESHOLD) > 0)
         .map(Transaction::getAmount)
         .reduce(BigDecimal.ZERO, BigDecimal::add)
         .setScale(2, RoundingMode.HALF_UP);
     long largeUpiCount = upiSuccess.stream()
+        .filter(t -> t.getTransactionTime() != null
+            && !t.getTransactionTime().toLocalDate().isBefore(window30Start)
+            && !t.getTransactionTime().toLocalDate().isAfter(latestDate))
         .filter(t -> t.getAmount().compareTo(LARGE_UPI_TICKET_THRESHOLD) > 0)
         .count();
 
     // At-risk is strictly FAILED high-ticket UPI, not successful exposure.
     List<Transaction> atRiskTx = collections.stream()
+        .filter(t -> t.getTransactionTime() != null
+            && !t.getTransactionTime().toLocalDate().isBefore(window30Start)
+            && !t.getTransactionTime().toLocalDate().isAfter(latestDate))
         .filter(t -> t.getAmount().compareTo(LARGE_UPI_TICKET_THRESHOLD) > 0)
         .filter(t -> "FAILED".equalsIgnoreCase(t.getStatus()) && isUpi(t))
         .toList();
