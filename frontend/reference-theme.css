@@ -179,8 +179,8 @@ tbody tr:hover { background: #f8faff; }
 @keyframes portal-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes portal-line { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .login-card { display: flex; flex-direction: column; justify-content: center; width: 100%; max-width: none; padding: 45px 48px; border: 0; border-radius: 0; box-shadow: none; }
-.login-card .logo-mark { background: #111318; color: #fff; }
-.login-brand { margin-bottom: 20px; }
+.login-wordmark { color: #17191d; font: 800 20px/1.1 Manrope, sans-serif; letter-spacing: -.045em; white-space: nowrap; }
+.login-brand { align-items: flex-start; flex-direction: column; gap: 25px; margin-bottom: 20px; }
 .login-brand small { color: #0969d8; }
 .login-brand h1 { color: #17191d; font-size: 27px; }
 .login-copy { margin-bottom: 26px; }

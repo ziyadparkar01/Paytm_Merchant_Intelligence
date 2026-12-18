@@ -49,6 +49,8 @@ test("Paytm collaboration lockup uses a local logo with accessible text", () => 
   assert.match(indexHtml, /Merchant Intelligence<\/span><span class="brand-times"/);
   assert.equal((indexHtml.match(/src="assets\/paytm-logo\.svg" alt="Paytm"/g) || []).length, 2);
   assert.match(fs.readFileSync(path.join(ROOT, "assets", "paytm-logo.svg"), "utf8"), /<svg/);
+  assert.match(indexHtml, /class="login-wordmark">Merchant Intelligence<\/div>/);
+  assert.doesNotMatch(indexHtml, /class="logo-mark">P<\/div>/);
 });
 
 test("panel demo sample is downloadable and wired to the importer", () => {

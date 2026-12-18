@@ -835,7 +835,8 @@ function renderMerchantOverviewStrip(copilotStatus, snapshot, latestRec) {
   const upiVal = Number(insights?.paymentMethodTotals?.UPI || 0);
   const upiSharePct = totalValue > 0 ? ((upiVal / totalValue) * 100).toFixed(1) : "0.0";
   const failRatePct = (100 - Number(dash.successRate || 0)).toFixed(1);
-  const pendingAmt = Number(recon?.pendingSettlementAmount || 0);
+  const reconSummary = recon?.summary || recon || {};
+  const pendingAmt = Number(reconSummary.pendingSettlementAmount ?? 0);
   const hist = latestRec?.historicalComparison || copilotStatus?.historicalComparison || null;
 
   if (healthBadge) {
@@ -1271,7 +1272,8 @@ function renderBusinessAnswers(rec, status, snapshot) {
   }
 
   const dash = snapshot?.dashboard || {};
-  const recon = snapshot?.reconciliation || {};
+  const reconResponse = snapshot?.reconciliation || {};
+  const recon = reconResponse.summary || reconResponse;
   const insights = snapshot?.insights || {};
   const hist = rec.historicalComparison || status?.historicalComparison || {};
 
@@ -1309,16 +1311,17 @@ function renderBusinessAnswers(rec, status, snapshot) {
   }
 
   const pendingAmt = Number(recon.pendingSettlementAmount || rec.pendingSettlementAmount || 0);
-  const discrepancies = Number(recon.discrepancyCount || rec.discrepancyCount || 0);
+  const discrepancies = Number(recon.discrepancyCount ?? 0);
+  const unmatched = Number(recon.unmatchedCount ?? 0);
   const settlement = {
     tone: discrepancies > 0 ? "warn" : (pendingAmt > 0 ? "info" : "good"),
     headline: discrepancies > 0
       ? "Some settlements need a second look"
       : (pendingAmt > 0 ? "Money is still on its way" : "Settlements look clean"),
-    text: `${formatCurrency(pendingAmt)} is pending settlement, and ${discrepancies} record(s) did not match.`,
+    text: `${formatCurrency(pendingAmt)} is pending settlement; ${unmatched} record(s) are unmatched and ${discrepancies} have a settlement discrepancy.`,
     detail: discrepancies > 0
       ? "Checking these can shorten the time money takes to reach you."
-      : "No settlement mismatches were flagged.",
+      : (unmatched > 0 ? "Unmatched records need reconciliation." : "No unmatched records or settlement discrepancies were flagged."),
   };
 
   const opportunity = {
