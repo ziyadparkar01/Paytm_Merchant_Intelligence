@@ -9,6 +9,8 @@ import com.example.merchantintelligence.service.CopilotService;
 import com.example.merchantintelligence.service.MerchantAlertService;
 import com.example.merchantintelligence.service.MerchantAlertService.MerchantAlert;
 import com.example.merchantintelligence.service.MerchantReportService;
+import com.example.merchantintelligence.service.WeeklyIntelligenceService;
+import com.example.merchantintelligence.service.WeeklyIntelligenceService.WeeklySummaryResponse;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -21,8 +23,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Read-only explainability endpoints (data quality, option comparison, evidence trace and
- * lifecycle audit) served on distinct sub-paths alongside the core Copilot controller.
+ * Read-only explainability endpoints (data quality, option comparison, evidence trace,
+ * lifecycle audit, alerts, weekly intelligence summary, and PDF report export) served on
+ * distinct sub-paths alongside the core Copilot controller.
  */
 @RestController
 @RequestMapping("/api/copilot")
@@ -31,19 +34,29 @@ public class CopilotInsightsController {
   private final CopilotService copilotService;
   private final MerchantAlertService alertService;
   private final MerchantReportService reportService;
+  private final WeeklyIntelligenceService weeklyIntelligenceService;
 
   public CopilotInsightsController(CopilotService copilotService) {
-    this(copilotService, null, null);
+    this(copilotService, null, null, null);
+  }
+
+  public CopilotInsightsController(
+      CopilotService copilotService,
+      MerchantAlertService alertService,
+      MerchantReportService reportService) {
+    this(copilotService, alertService, reportService, null);
   }
 
   @Autowired
   public CopilotInsightsController(
       CopilotService copilotService,
       MerchantAlertService alertService,
-      MerchantReportService reportService) {
+      MerchantReportService reportService,
+      WeeklyIntelligenceService weeklyIntelligenceService) {
     this.copilotService = copilotService;
     this.alertService = alertService;
     this.reportService = reportService;
+    this.weeklyIntelligenceService = weeklyIntelligenceService;
   }
 
   @GetMapping("/insights/data-quality")
@@ -77,6 +90,12 @@ public class CopilotInsightsController {
   public List<MerchantAlert> alerts(
       @AuthenticationPrincipal AuthenticatedMerchant principal) {
     return alertService.evaluateAlerts(principal.subject());
+  }
+
+  @GetMapping("/weekly-summary")
+  public WeeklySummaryResponse weeklySummary(
+      @AuthenticationPrincipal AuthenticatedMerchant principal) {
+    return weeklyIntelligenceService.getWeeklySummary(principal.subject());
   }
 
   @GetMapping("/report/export")

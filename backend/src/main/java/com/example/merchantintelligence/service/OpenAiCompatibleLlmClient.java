@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -34,16 +35,28 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
   private final String model;
   private final ObjectMapper objectMapper;
   private final HttpClient httpClient;
+  private final boolean privacyDesignAuthorized;
 
+  public OpenAiCompatibleLlmClient(
+      String apiUrl,
+      String apiKey,
+      String model,
+      ObjectMapper objectMapper) {
+    this(apiUrl, apiKey, model, objectMapper, false);
+  }
+
+  @Autowired
   public OpenAiCompatibleLlmClient(
       @Value("${app.llm.api-url:" + DEFAULT_OPENAI_URL + "}") String apiUrl,
       @Value("${app.llm.api-key:}") String apiKey,
       @Value("${app.llm.model:gpt-4o-mini}") String model,
-      ObjectMapper objectMapper) {
+      ObjectMapper objectMapper,
+      @Value("${app.llm.privacy-design-authorized:false}") boolean privacyDesignAuthorized) {
     this.apiKey = apiKey == null ? "" : apiKey.trim();
     this.apiUrl = resolveEndpointUrl(apiUrl, this.apiKey);
     this.model = resolveModelName(model, this.apiKey, this.apiUrl);
     this.objectMapper = objectMapper;
+    this.privacyDesignAuthorized = privacyDesignAuthorized;
     this.httpClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(8))
         .build();
@@ -51,7 +64,7 @@ public class OpenAiCompatibleLlmClient implements LlmClient {
 
   @Override
   public boolean isConfigured() {
-    return !apiKey.isBlank() && !apiUrl.isBlank();
+    return privacyDesignAuthorized && !apiKey.isBlank() && !apiUrl.isBlank();
   }
 
   @Override
