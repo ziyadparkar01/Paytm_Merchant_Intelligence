@@ -480,6 +480,13 @@ public class MerchantReportService {
                   "Zero customer names, phone numbers, VPAs, account IDs, or raw reference IDs are exported in this PDF."}
           ));
 
+      pdf.sectionHeading("How to read this report");
+      pdf.paragraph("This is a consented batch snapshot. It describes uploaded payment records at the time shown on the cover; it does not monitor live transactions.", TEXT_DARK);
+      pdf.bullet("Observed values come from the uploaded ledger and backend calculations. Missing source fields are reported as unavailable.");
+      pdf.bullet("Forecasts, opportunity scores, and MDR scenarios are model estimates or explicit assumptions. They are not guaranteed revenue or live pricing terms.");
+      pdf.bullet("An internal engagement status is not merchant approval. Any product action requires a separate merchant decision and an observed follow-up ledger to assess impact.");
+      pdf.calloutBox("DECISION STANDARD: Review data quality and model reliability before acting. Unsupported profiles receive no automatic product recommendation.", BG_LIGHT, NAVY);
+
       pdf.finishWithPageNumbers();
       doc.save(baos);
       return baos.toByteArray();
@@ -751,7 +758,16 @@ public class MerchantReportService {
       y -= headerH;
 
       for (int r = 0; r < rows.size(); r++) {
-        float rowH = 14.5f;
+        String[] row = rows.get(r);
+        List<List<String>> cellLines = new ArrayList<>();
+        int maxLines = 1;
+        for (int c = 0; c < colWidths.length; c++) {
+          String cell = c < row.length ? safeAscii(row[c]) : "";
+          List<String> lines = wrapText(cell, regular, 8f, colWidths[c] - 10f);
+          cellLines.add(lines);
+          maxLines = Math.max(maxLines, lines.size());
+        }
+        float rowH = Math.max(14.5f, 6f + maxLines * 9.5f);
         if (y - rowH < BOTTOM_LIMIT) {
           newPage(true);
           // Repeat table header on new page
@@ -781,18 +797,18 @@ public class MerchantReportService {
         }
         drawLine(MARGIN_X, y - rowH + 4f, MARGIN_X + CONTENT_W, y - rowH + 4f, BORDER_SUBTLE, 0.4f);
 
-        String[] row = rows.get(r);
         float rx = MARGIN_X;
         cs.setFont(regular, 8f);
         cs.setNonStrokingColor(TEXT_DARK);
         for (int c = 0; c < colWidths.length; c++) {
-          String cell = c < row.length ? safeAscii(row[c]) : "";
-          String fitted = fitCell(cell, regular, 8f, colWidths[c] - 8f);
-          if (rightAlign[c] == 1) {
-            float w = textWidth(regular, 8f, fitted);
-            drawText(fitted, rx + colWidths[c] - w - 5f, y - 7.5f);
-          } else {
-            drawText(fitted, rx + 5f, y - 7.5f);
+          for (int lineIndex = 0; lineIndex < cellLines.get(c).size(); lineIndex++) {
+            String line = cellLines.get(c).get(lineIndex);
+            if (rightAlign[c] == 1) {
+              float w = textWidth(regular, 8f, line);
+              drawText(line, rx + colWidths[c] - w - 5f, y - 7.5f - lineIndex * 9.5f);
+            } else {
+              drawText(line, rx + 5f, y - 7.5f - lineIndex * 9.5f);
+            }
           }
           rx += colWidths[c];
         }

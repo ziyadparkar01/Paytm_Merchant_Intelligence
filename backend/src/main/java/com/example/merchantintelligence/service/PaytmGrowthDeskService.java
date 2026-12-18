@@ -144,7 +144,9 @@ public class PaytmGrowthDeskService {
           && matchesFilter(decision.merchantSegment(), segmentFilter)
           && matchesFilter(decision.selectedOpportunity(), opportunityFilter)
           && matchesFilter(engStatus, engagementFilter)) {
-        if (decision.opportunityProbability() >= 0.65 || "PAYMENT_SHARE_GROWTH".equals(decision.selectedOpportunity())) {
+        if ("VALID".equals(decision.predictionReliability())
+            && !Set.of("INSUFFICIENT_DATA", "NO_ACTION_REQUIRED").contains(decision.selectedOpportunity())
+            && (decision.opportunityProbability() >= 0.65 || "PAYMENT_SHARE_GROWTH".equals(decision.selectedOpportunity()))) {
           highPriority++;
         }
         rows.add(new GrowthDeskMerchantRow(
@@ -195,6 +197,17 @@ public class PaytmGrowthDeskService {
     String normStatus = engagementStatus == null ? "" : engagementStatus.trim().toUpperCase(Locale.ROOT);
     if (!VALID_STATUSES.contains(normStatus)) {
       throw new IllegalArgumentException("Unsupported engagement status: " + engagementStatus);
+    }
+    List<Transaction> transactions = txRepo.findByMerchantIdOrderByTransactionTimeDesc(merchantId);
+    if (transactions.isEmpty()) {
+      throw new IllegalArgumentException("Merchant has no uploaded transactions to review.");
+    }
+    if (Set.of(GrowthEngagement.STATUS_APPROVED, GrowthEngagement.STATUS_ACTIVATED).contains(normStatus)) {
+      GrowthDecisionResult decision = decisionEngine.evaluate(actorSub, merchantId, transactions);
+      if (!"VALID".equals(decision.predictionReliability())
+          || Set.of("INSUFFICIENT_DATA", "NO_ACTION_REQUIRED").contains(decision.selectedOpportunity())) {
+        throw new IllegalStateException("This merchant has no reliable product action to approve. Review the data and rerun analysis first.");
+      }
     }
 
     LocalDateTime now = LocalDateTime.now();

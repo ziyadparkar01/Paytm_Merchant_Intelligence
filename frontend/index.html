@@ -27,18 +27,30 @@
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z"/></symbol>
   </svg>
   <div id="loginGate" class="login-gate">
+    <div class="login-layout">
+    <section class="login-intro" aria-labelledby="loginIntroTitle">
+      <div class="login-intro-brand"><span class="login-intro-mark">P</span><span>Paytm Merchant Intelligence</span></div>
+      <span class="login-intro-eyebrow">MERCHANT ANALYTICS · AI COPILOT</span>
+      <h2 id="loginIntroTitle">Make every payment insight count.</h2>
+      <p>See where payments succeed, where they fail, and which merchant action deserves review.</p>
+      <div class="login-feature-list">
+        <div><span>01</span><strong>Understand your payment mix</strong><small>Explore transactions, channels, and settlements.</small></div>
+        <div><span>02</span><strong>Review AI-backed insights</strong><small>Inspect the evidence and model reliability.</small></div>
+        <div><span>03</span><strong>Decide with control</strong><small>Approve an action only after you review it.</small></div>
+      </div>
+      <p class="login-intro-note">Built for a consent-controlled merchant workspace. Synthetic demo data is available.</p>
+    </section>
     <div class="login-card">
       <div class="login-brand">
         <div class="logo-mark">P</div>
         <div>
-          <small>MERCHANT INTELLIGENCE</small>
-          <h1>Sign in to your workspace</h1>
+          <small>WELCOME BACK</small>
+          <h1>Sign in</h1>
         </div>
       </div>
 
       <p class="login-copy">
-        Analyze your payment mix, track failed transactions, reconcile settlements,
-        and explore your statements interactively.
+        Continue to your private merchant workspace.
       </p>
 
       <div id="googleBtnWrap" class="google-btn-wrap">
@@ -58,8 +70,9 @@
       <div id="authStatus" class="auth-status hidden"></div>
 
       <div class="login-footer">
-        Sign in with Google to access your private workspace
+        Your transaction analysis requires consent after sign-in.
       </div>
+    </div>
     </div>
   </div>
 
@@ -831,6 +844,7 @@
           </div>
         </div>
         <p id="gdScopeNotice" class="muted" style="margin-bottom:12px;">Server-side role checks isolate real merchant workspaces from non-internal accounts.</p>
+        <p id="gdActionStatus" class="muted" role="status" aria-live="polite"></p>
         <div class="filters-bar" style="margin-bottom:12px;">
           <input id="gdCategoryFilter" type="text" placeholder="Filter category (e.g. FOOD_BEVERAGE)">
           <select id="gdOppFilter" aria-label="Filter opportunity class">

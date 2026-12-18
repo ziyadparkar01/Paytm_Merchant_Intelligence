@@ -265,6 +265,34 @@ class Phase6IntegrationAndDecisionTest {
   }
 
   @Test
+  void growthDeskDoesNotPrioritizeOrApproveInsufficientData() throws Exception {
+    String sub = "p6-growth-low-data";
+    String mid = "SYNTH_GROWTH_LOW_DATA";
+    LocalDateTime now = LocalDateTime.now();
+    MerchantUser user = new MerchantUser(sub, "low-data@example.invalid", "Low Data", null,
+        "Synthetic Shop", "GOOGLE", now, now);
+    user.switchActiveMerchant(mid, "Synthetic Shop");
+    userRepo.save(user);
+    consentService.grantConsent(sub, new ConsentRequest(true, true, true));
+
+    byte[] csv = Files.readAllBytes(Paths.get("../demo-data/merchants/high_ticket_failure.csv"));
+    var parsed = csvImportService.parseCsvDetailed(mid, new ByteArrayInputStream(csv));
+    txRepo.saveAll(parsed.transactions().subList(0, 3));
+
+    GrowthDeskOverview overview = growthDeskService.listOpportunities(sub, null, null, null, null);
+    assertThat(overview.highPriorityCount()).isZero();
+    assertThat(overview.merchants()).hasSize(1);
+    assertThat(overview.merchants().get(0).opportunityClass()).isEqualTo("INSUFFICIENT_DATA");
+    assertThatThrownBy(() -> growthDeskService.recordEngagement(sub, mid, "INSUFFICIENT_DATA",
+        "NO_ACTION_REQUIRED", GrowthEngagement.STATUS_APPROVED, null, null))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("no reliable product action");
+    assertThat(growthDeskService.recordEngagement(sub, mid, "INSUFFICIENT_DATA",
+        "NO_ACTION_REQUIRED", GrowthEngagement.STATUS_ENGAGEMENT_PLANNED, null, null)
+        .getEngagementStatus()).isEqualTo(GrowthEngagement.STATUS_ENGAGEMENT_PLANNED);
+  }
+
+  @Test
   void validatesEveryDemoCsvFileParsesWithZeroRejectionsAndNoCustomerPii() throws Exception {
     for (String folder : List.of("../demo-data/merchants", "../demo-data/interventions")) {
       Path dir = Paths.get(folder);

@@ -23,6 +23,21 @@ test("workspace layout keeps every view reachable and has responsive navigation"
   assert.match(workspaceCss, /#journeyStepper \{ grid-template-columns: 1fr; \}/);
 });
 
+test("Growth Desk blocks unsupported approvals and reports engagement outcomes", () => {
+  assert.match(indexHtml, /id="gdActionStatus"[^>]*aria-live="polite"/);
+  assert.match(appJs, /const canApprove = m\.reliability === "VALID"/);
+  assert.match(appJs, /data-growth-action="APPROVED"/);
+  assert.match(appJs, /button\[data-growth-action\]/);
+  assert.match(appJs, /No product has been activated/);
+});
+
+test("tab navigation resets scroll and report download is emphasized accessibly", () => {
+  assert.match(appJs, /function activateView\(viewName\)[\s\S]*?window\.scrollTo\?\.\(0, 0\)/);
+  const theme = fs.readFileSync(path.join(ROOT, "reference-theme.css"), "utf8");
+  assert.match(theme, /#exportReportBtn \{/);
+  assert.match(theme, /prefers-reduced-motion: reduce/);
+});
+
 test("panel demo sample is downloadable and wired to the importer", () => {
   assert.match(indexHtml, /id="loadPanelDemoBtn"/);
   assert.match(indexHtml, /demo\/panel_demo_electronics\.csv/);

@@ -2368,6 +2368,7 @@ function activateView(viewName) {
     renderDemoGallery();
   }
   closeMobileNav();
+  window.scrollTo?.(0, 0);
 }
 
 function setMobileNavOpen(open) {
@@ -3278,37 +3279,52 @@ async function loadGrowthDesk() {
     const rows = data.merchants || [];
     tbody.innerHTML = rows.length === 0
       ? `<tr><td colspan="8" class="muted">No matching merchants in your authorized scope. Load a demo dataset or upload a ledger first.</td></tr>`
-      : rows.map((m) => `
+      : rows.map((m) => {
+        const canApprove = m.reliability === "VALID" && !["INSUFFICIENT_DATA", "NO_ACTION_REQUIRED"].includes(m.opportunityClass);
+        return `
           <tr>
             <td><strong>${escapeHtml(m.merchantId)}</strong></td>
             <td>${escapeHtml(m.merchantCategory)}</td>
             <td>${escapeHtml(m.volumeBand)}</td>
             <td>${m.paytmSharePct != null ? `${Number(m.paytmSharePct).toFixed(1)}%` : "N/A"} (${Number(m.providerCoveragePct).toFixed(0)}% cov)</td>
             <td>${escapeHtml(m.merchantSegment)} (${(Number(m.opportunityProbability || 0) * 100).toFixed(0)}%)</td>
-            <td><strong>${escapeHtml(m.opportunityClass)}</strong><div class="muted" style="font-size:11.5px;">${escapeHtml(m.productFit)}</div></td>
+            <td><strong>${escapeHtml(m.opportunityClass)}</strong><div class="muted" style="font-size:11.5px;">${escapeHtml(m.productFit)}</div>${!canApprove ? '<div class="muted">Review data before approval</div>' : ''}</td>
             <td><span class="badge badge-neutral">${escapeHtml(m.engagementStatus)}</span></td>
             <td>
-              <button class="btn-secondary" type="button" onclick="updateGrowthEngagement('${escapeHtml(m.merchantId)}','${escapeHtml(m.opportunityClass)}','${escapeHtml(m.productFit)}','ENGAGEMENT_PLANNED')">Plan</button>
-              <button class="btn-secondary" type="button" onclick="updateGrowthEngagement('${escapeHtml(m.merchantId)}','${escapeHtml(m.opportunityClass)}','${escapeHtml(m.productFit)}','APPROVED')">Approve</button>
+              <button class="btn-secondary" type="button" data-growth-action="ENGAGEMENT_PLANNED" data-merchant-id="${escapeHtml(m.merchantId)}" data-opportunity="${escapeHtml(m.opportunityClass)}" data-product-fit="${escapeHtml(m.productFit)}">Plan</button>
+              <button class="btn-secondary" type="button" data-growth-action="APPROVED" data-merchant-id="${escapeHtml(m.merchantId)}" data-opportunity="${escapeHtml(m.opportunityClass)}" data-product-fit="${escapeHtml(m.productFit)}" ${canApprove ? '' : 'disabled title="A reliable product action is required"'}>Approve</button>
             </td>
-          </tr>`).join("");
+          </tr>`;
+      }).join("");
   } catch (err) {
     tbody.innerHTML = `<tr><td colspan="8" class="muted">Growth Desk unavailable: ${escapeHtml(err.message)}</td></tr>`;
   }
 }
 
 async function updateGrowthEngagement(merchantId, opportunityClass, productFit, engagementStatus) {
+  const statusEl = document.getElementById("gdActionStatus");
+  if (statusEl) statusEl.textContent = "Saving engagement...";
   try {
     await apiRequest("/growth-desk/engagements", {
       method: "POST",
       body: JSON.stringify({ merchantId, opportunityClass, productFit, engagementStatus }),
     });
     await loadGrowthDesk();
+    if (statusEl) statusEl.textContent = engagementStatus === "APPROVED"
+      ? `Internal plan approved for ${merchantId}. Merchant approval and activation remain separate steps.`
+      : `Engagement planned for ${merchantId}. No product has been activated.`;
   } catch (err) {
-    const notice = document.getElementById("gdScopeNotice");
-    if (notice) notice.textContent = `Could not update engagement: ${err.message}`;
+    if (statusEl) statusEl.textContent = `Could not update engagement: ${err.message}`;
   }
 }
+
+document.getElementById("gdTableBody")?.addEventListener("click", (event) => {
+  const button = event.target.closest?.("button[data-growth-action]");
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  updateGrowthEngagement(button.dataset.merchantId, button.dataset.opportunity,
+      button.dataset.productFit, button.dataset.growthAction).finally(() => { button.disabled = false; });
+});
 
 const DEMO_GALLERY_ITEMS = [
   { key: "healthy_high_paytm", scenarioKey: "HEALTHY_MERCHANT", file: "../demo-data/merchants/healthy_high_paytm.csv", merchantName: "FreshBasket Kirana (Synthetic)", scenario: "Healthy High Paytm Share", dateRange: "2026-10-20 to 2026-11-15", txCount: 45, coverage: "100%", focus: "Retention & NO_ACTION_REQUIRED" },
