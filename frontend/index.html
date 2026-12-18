@@ -69,6 +69,8 @@
       <a href="#analytics" data-view-target="analytics"><span class="nav-icon">&#9670;</span> <span data-i18n="nav_analytics">Analytics</span></a>
       <a href="#transactions" data-view-target="transactions"><span class="nav-icon">&#9776;</span> <span data-i18n="nav_transactions">Transactions</span></a>
       <a href="#ai-studio" data-view-target="ai-studio"><span class="nav-icon">&#128172;</span> <span data-i18n="nav_chat">Transaction Chat</span></a>
+      <a href="#growth-desk" data-view-target="growth-desk"><span class="nav-icon">&#9733;</span> <span data-i18n="nav_growth_desk">Growth Desk</span></a>
+      <a href="#demo-gallery" data-view-target="demo-gallery"><span class="nav-icon">&#128193;</span> <span data-i18n="nav_demo_gallery">Explore Demo Datasets</span></a>
     </nav>
     <small id="sidebarEnvNote" class="side-note" data-i18n="workspace_note">&#9679; Consent-controlled workspace</small>
   </aside>
@@ -412,6 +414,18 @@
         </form>
         <div id="mdrSimStatus" class="muted" style="margin-top:8px;" role="status" aria-live="polite"></div>
         <div id="mdrSimResult" style="margin-top:12px;"></div>
+        <div class="rate-card-box" id="mdrRateCardBox" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--color-border);">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <strong>Loadable MDR Rate Cards (CSV)</strong>
+            <span class="badge badge-pending">ILLUSTRATIVE SYNTHETIC COMMERCIAL ASSUMPTIONS</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input id="rateCardFileInput" type="file" accept=".csv,text/csv">
+            <button id="importRateCardBtn" class="btn-secondary" type="button">Import Rate Card CSV</button>
+          </div>
+          <div id="rateCardStatusMsg" class="muted" style="margin-top:6px;" role="status" aria-live="polite"></div>
+          <div id="rateCardListBody" style="margin-top:8px;"></div>
+        </div>
       </section>
 
       <section class="panel hidden" id="copilotWeeklyCard">
@@ -755,6 +769,69 @@
         </article>
       </div>
     </section>
+    </div>
+
+    <div class="view-section" data-view="growth-desk" id="growthDeskView">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <small>INTERNAL &amp; SYNTHETIC PRIORITISATION WORKBENCH</small>
+            <h2 data-i18n="nav_growth_desk">Paytm Growth Desk</h2>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span id="growthDeskScopeBadge" class="badge badge-info">CHECKING ROLE...</span>
+            <button id="gdRefreshBtn" class="btn-secondary" type="button">&#8635; Refresh Desk</button>
+          </div>
+        </div>
+        <p id="gdScopeNotice" class="muted" style="margin-bottom:12px;">Server-side role checks isolate real merchant workspaces from non-internal accounts.</p>
+        <div class="filters-bar" style="margin-bottom:12px;">
+          <input id="gdCategoryFilter" type="text" placeholder="Filter category (e.g. FOOD_BEVERAGE)">
+          <select id="gdOppFilter" aria-label="Filter opportunity class">
+            <option value="ALL">All Opportunities</option>
+            <option value="PAYMENT_SHARE_GROWTH">Payment Share Growth</option>
+            <option value="PAYMENT_ACCEPTANCE_IMPROVEMENT">Acceptance Improvement</option>
+            <option value="HIGH_VALUE_MERCHANT_RETENTION">High-Value Retention</option>
+            <option value="NO_ACTION_REQUIRED">No Action Required</option>
+          </select>
+        </div>
+        <div id="gdSummaryGrid" class="copilot-metrics" style="margin-bottom:12px;"></div>
+        <div class="comparison-table-wrap">
+          <table class="comparison-table">
+            <thead>
+              <tr>
+                <th>Merchant</th>
+                <th>Category</th>
+                <th>Volume Band</th>
+                <th>Paytm Share</th>
+                <th>Segment (Tribuo)</th>
+                <th>Opportunity &amp; Fit</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="gdTableBody">
+              <tr><td colspan="8" class="muted">Open Growth Desk after granting consent to inspect prioritized opportunities.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <div class="view-section" data-view="demo-gallery" id="demoGalleryView">
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <small>SYNTHETIC DEMONSTRATION DATA &middot; REPRODUCIBLE CSV PACK</small>
+            <h2 data-i18n="nav_demo_gallery">Explore Demo Datasets</h2>
+          </div>
+          <span class="badge badge-pending">SYNTHETIC DEMONSTRATION DATA</span>
+        </div>
+        <p class="muted" style="margin-bottom:14px;">
+          Download deterministic CSV ledgers from <code>demo-data/</code> or load a profile into your isolated <code>SYNTH_</code> workspace.
+        </p>
+        <div id="demoGalleryStatus" class="muted" style="margin-bottom:10px;" role="status" aria-live="polite"></div>
+        <div id="demoGalleryGrid" class="mix-split-grid"></div>
+      </section>
     </div>
 
     <footer>Merchant Intelligence &middot; Private Payment &amp; Statement Analytics</footer>

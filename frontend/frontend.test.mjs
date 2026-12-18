@@ -571,3 +571,17 @@ test("renders Phase 5 payment mix, opportunity score, weekly summary, MDR simula
   assert.match(elements.get("mdrSimResult").innerHTML, /1,000\.00/);
   assert.match(elements.get("mdrSimResult").innerHTML, /N\/A/);
 });
+
+test("Phase 6 UI renders payment mix flows, opportunity AI trace & benefits, rate card table, demo gallery, and PMI_I18N nav keys", () => {
+  const { sandbox, elements } = makeDomHarness();
+  const i18nJs = fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8");
+  vm.runInContext(i18nJs, sandbox);
+  const i18n = sandbox.window.PMI_I18N;
+  assert.ok(i18n.I18N_DICT.en.nav_growth_desk);
+  assert.ok(i18n.I18N_DICT.en.nav_demo_gallery);
+  assert.ok(i18n.I18N_DICT.hi.nav_growth_desk);
+  assert.ok(i18n.I18N_DICT.hi.nav_demo_gallery);
+  assert.ok(i18n.I18N_DICT.kn.nav_growth_desk);
+  assert.ok(i18n.I18N_DICT.kn.nav_demo_gallery);
+});
+

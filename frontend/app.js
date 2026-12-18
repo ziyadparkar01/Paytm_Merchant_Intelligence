@@ -202,6 +202,10 @@ async function handleGoogleCredentialResponse(response) {
     });
     initializeLanguageSelector();
   document.getElementById("mdrSimForm")?.addEventListener("submit", handleMdrSimulation);
+  document.getElementById("importRateCardBtn")?.addEventListener("click", handleRateCardImport);
+  document.getElementById("gdRefreshBtn")?.addEventListener("click", loadGrowthDesk);
+  document.getElementById("gdCategoryFilter")?.addEventListener("change", loadGrowthDesk);
+  document.getElementById("gdOppFilter")?.addEventListener("change", loadGrowthDesk);
   clearAuthError();
     saveSession(auth);
     showWorkspace(auth.user);
@@ -737,7 +741,7 @@ async function apiRequestOptional(path, options = {}) {
 
 async function loadCopilotJourney() {
   const msgEl = document.getElementById("copilotStatusMsg");
-  const [consentRes, statusRes, recsRes, modelRes, historyRes, scenariosRes, alertsRes, mixRes, oppRes, weeklyRes] = await Promise.allSettled([
+  const [consentRes, statusRes, recsRes, modelRes, historyRes, scenariosRes, alertsRes, mixRes, oppRes, weeklyRes, decisionRes, rateCardsRes] = await Promise.allSettled([
     apiRequest("/consent"),
     apiRequest("/copilot/status"),
     apiRequest("/copilot/recommendations"),
@@ -748,6 +752,8 @@ async function loadCopilotJourney() {
     apiRequestOptional("/copilot/payment-mix"),
     apiRequestOptional("/copilot/opportunity-score"),
     apiRequestOptional("/copilot/weekly-summary"),
+    apiRequestOptional("/copilot/growth-decision"),
+    apiRequestOptional("/copilot/mdr/rate-cards"),
   ]);
 
   const consent = consentRes.status === "fulfilled" ? consentRes.value : null;
@@ -786,8 +792,12 @@ async function loadCopilotJourney() {
   );
   renderMerchantAlerts(alertsRes.status === "fulfilled" ? alertsRes.value : []);
   renderPaymentMixCard(mixRes.status === "fulfilled" ? mixRes.value : null);
-  renderOpportunityCard(oppRes.status === "fulfilled" ? oppRes.value : null);
+  renderOpportunityCard(
+    oppRes.status === "fulfilled" ? oppRes.value : null,
+    decisionRes.status === "fulfilled" ? decisionRes.value : null
+  );
   renderWeeklyReviewCard(weeklyRes.status === "fulfilled" ? weeklyRes.value : null);
+  renderRateCardList(rateCardsRes.status === "fulfilled" ? rateCardsRes.value : []);
   renderCopilotStatus(consent, copilotStatus, recommendations);
   renderTransparencyPanel(modelInfo, recommendations?.[0] || null);
   renderCopilotRecommendations(recommendations, copilotStatus, consent);
@@ -2298,6 +2308,8 @@ const VIEW_META = {
   analytics: { eyebrow: "INTELLIGENCE", title: "Analytics & Reconciliation" },
   transactions: { eyebrow: "EXPLORER", title: "Transactions" },
   "ai-studio": { eyebrow: "FINANCIAL INSIGHTS", title: "Transaction Chat" },
+  "growth-desk": { eyebrow: "PAYTM GROWTH DESK", title: "Merchant Opportunity & Engagement Desk" },
+  "demo-gallery": { eyebrow: "SYNTHETIC DATASET PACK", title: "Explore Demo Datasets" },
 };
 
 function activateView(viewName) {
@@ -2321,6 +2333,12 @@ function activateView(viewName) {
   if (targetView === "overview") {
     salesChart?.resize();
     mixChart?.resize();
+  }
+  if (targetView === "growth-desk" && state.session?.token) {
+    loadGrowthDesk();
+  }
+  if (targetView === "demo-gallery") {
+    renderDemoGallery();
   }
   closeMobileNav();
 }
@@ -2731,6 +2749,10 @@ function renderMerchantAlerts(alerts) {
 async function handleDemoLogin() {
   initializeLanguageSelector();
   document.getElementById("mdrSimForm")?.addEventListener("submit", handleMdrSimulation);
+  document.getElementById("importRateCardBtn")?.addEventListener("click", handleRateCardImport);
+  document.getElementById("gdRefreshBtn")?.addEventListener("click", loadGrowthDesk);
+  document.getElementById("gdCategoryFilter")?.addEventListener("change", loadGrowthDesk);
+  document.getElementById("gdOppFilter")?.addEventListener("change", loadGrowthDesk);
   clearAuthError();
   try {
     const auth = await apiRequest("/auth/demo", { method: "POST", skipAuthHeader: true });
@@ -2822,6 +2844,10 @@ async function handleExportPdfReport() {
 async function initializeApp() {
   initializeLanguageSelector();
   document.getElementById("mdrSimForm")?.addEventListener("submit", handleMdrSimulation);
+  document.getElementById("importRateCardBtn")?.addEventListener("click", handleRateCardImport);
+  document.getElementById("gdRefreshBtn")?.addEventListener("click", loadGrowthDesk);
+  document.getElementById("gdCategoryFilter")?.addEventListener("change", loadGrowthDesk);
+  document.getElementById("gdOppFilter")?.addEventListener("change", loadGrowthDesk);
   clearAuthError();
   showLoginGate();
 
@@ -2943,6 +2969,12 @@ function renderPaymentMixCard(report) {
         </div>`).join("")}</div>`
     : "";
 
+  const flowsHtml = (report.paymentFlows || []).map((fl) => `
+    <div class="mix-row">
+      <span>${escapeHtml(fl.paymentFlow)} (${fl.count} txns)</span>
+      <strong>${Number(fl.valueSharePct).toFixed(1)}% val${fl.successRatePct != null ? ` · ${Number(fl.successRatePct).toFixed(1)}% OK` : ""}</strong>
+    </div>`).join("") || `<div class="muted">No explicit payment flow data yet.</div>`;
+
   body.innerHTML = `
     <div class="copilot-metrics" style="margin-bottom:10px;">
       <div><small>Paytm Share (Classified)</small><strong>${escapeHtml(paytmShareTxt)}</strong></div>
@@ -2954,11 +2986,12 @@ function renderPaymentMixCard(report) {
     <div class="mix-split-grid">
       <div class="mix-subcard"><h4>By Payment Method</h4>${methodsHtml}</div>
       <div class="mix-subcard"><h4>By Payment Provider</h4>${providersHtml}</div>
+      <div class="mix-subcard"><h4>By Payment Flow (QR / POS / Link / PG)</h4>${flowsHtml}</div>
     </div>
     ${alertsHtml}`;
 }
 
-function renderOpportunityCard(opp) {
+function renderOpportunityCard(opp, decision) {
   const card = document.getElementById("copilotOpportunityCard");
   const badge = document.getElementById("opportunityPriorityBadge");
   const body = document.getElementById("copilotOpportunityBody");
@@ -2975,16 +3008,34 @@ function renderOpportunityCard(opp) {
   const missingHtml = (opp.missingData || []).length > 0
     ? `<div class="muted" style="margin-top:8px;"><strong>Missing data:</strong> ${escapeHtml(opp.missingData.join("; "))}</div>`
     : "";
+  const aiBlock = decision
+    ? `<div class="mix-split-grid" style="margin-top:10px;">
+         <div class="mix-subcard">
+           <h4>AI Decision Engine (Tribuo ${escapeHtml(decision.modelVersion || "2.1.0")})</h4>
+           <div class="muted"><strong>Segment:</strong> ${escapeHtml(decision.merchantSegment)} · <strong>ML Opp Prob:</strong> ${(Number(decision.opportunityProbability || 0) * 100).toFixed(1)}%</div>
+           <div class="muted" style="margin-top:4px;"><strong>Product Fit:</strong> ${escapeHtml(decision.productFit || "—")}</div>
+           <div class="muted" style="margin-top:4px;"><strong>Merchant Benefit:</strong> ${escapeHtml(decision.merchantBenefit || "")}</div>
+           <div class="muted" style="margin-top:4px;"><strong>Paytm Benefit:</strong> ${escapeHtml(decision.paytmBenefit || "")}</div>
+         </div>
+         <div class="mix-subcard">
+           <h4>AI Decision Trace &amp; Limitations</h4>
+           <ul class="muted" style="margin:0;padding-left:16px;font-size:12px;">
+             ${(decision.decisionTrace || []).map((t) => `<li>${escapeHtml(t)}</li>`).join("")}
+           </ul>
+         </div>
+       </div>`
+    : "";
   body.innerHTML = `
     <div class="opportunity-score-row">
       <span class="opportunity-score-pill">Heuristic Score: ${Number(opp.score || 0)} / 100</span>
-      <span class="badge badge-info">${escapeHtml(opp.opportunityClass)}</span>
-      <span class="badge badge-neutral">Reliability: ${escapeHtml(opp.reliability || "—")}</span>
+      <span class="badge badge-info">${escapeHtml(decision?.selectedOpportunity || opp.opportunityClass)}</span>
+      <span class="badge badge-neutral">Reliability: ${escapeHtml(decision?.predictionReliability || opp.reliability || "—")}</span>
     </div>
     <p style="margin:6px 0;"><strong>Why:</strong> ${escapeHtml(opp.scoreReason || "")}</p>
-    <p style="margin:6px 0;"><strong>Suggested next action:</strong> ${escapeHtml(opp.suggestedNextAction || "")}</p>
+    <p style="margin:6px 0;"><strong>Suggested next action:</strong> ${escapeHtml(decision?.suggestedNextAction || opp.suggestedNextAction || "")}</p>
+    ${aiBlock}
     ${missingHtml}
-    <div class="muted" style="margin-top:6px;font-size:12px;">Methodology: ${escapeHtml(opp.scoringMethodology || "DETERMINISTIC_HEURISTIC_V1")} (deterministic heuristic, not an ML probability).</div>`;
+    <div class="muted" style="margin-top:6px;font-size:12px;">Methodology: ${escapeHtml(opp.scoringMethodology || "DETERMINISTIC_HEURISTIC_V1")} (heuristic score shown separately from Tribuo ML probability).</div>`;
 }
 
 async function handleMdrSimulation(e) {
@@ -3081,6 +3132,204 @@ function renderWeeklyReviewCard(weekly) {
         <div class="muted" style="margin-top:4px;">${escapeHtml(next.rationale || "")}</div>
       </div>
     </div>`;
+}
+
+function renderRateCardList(cards) {
+  const el = document.getElementById("rateCardListBody");
+  if (!el) return;
+  const list = Array.isArray(cards) ? cards : [];
+  if (list.length === 0) {
+    el.innerHTML = `<div class="muted" style="font-size:12px;">No rate cards imported yet. Upload <code>demo-data/commercial/mdr_illustrative_rate_card.csv</code> to test rate-card approval.</div>`;
+    return;
+  }
+  el.innerHTML = `
+    <div class="comparison-table-wrap">
+      <table class="comparison-table">
+        <thead><tr><th>ID / Ver</th><th>Category &middot; Method &middot; Flow</th><th>MDR</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>
+          ${list.map((c) => `
+            <tr>
+              <td>${escapeHtml(c.rateCardId)} v${escapeHtml(c.version)}</td>
+              <td>${escapeHtml(c.merchantCategory)} &middot; ${escapeHtml(c.paymentMethod)} &middot; ${escapeHtml(c.paymentFlow)}</td>
+              <td>${Number(c.mdrBps).toFixed(2)} bps</td>
+              <td><span class="badge ${c.approvalStatus === "APPROVED" ? "badge-success" : "badge-pending"}">${escapeHtml(c.approvalStatus)}</span></td>
+              <td>
+                ${c.approvalStatus !== "APPROVED" ? `<button class="btn-secondary" type="button" onclick="transitionRateCardStatus(${c.id}, 'APPROVED')">Approve</button>` : ""}
+                ${c.approvalStatus !== "REJECTED" ? `<button class="btn-secondary" type="button" onclick="transitionRateCardStatus(${c.id}, 'REJECTED')">Reject</button>` : ""}
+              </td>
+            </tr>`).join("")}
+        </tbody>
+      </table>
+    </div>`;
+}
+
+async function handleRateCardImport() {
+  const input = document.getElementById("rateCardFileInput");
+  const msg = document.getElementById("rateCardStatusMsg");
+  const file = input?.files?.[0];
+  if (!file) {
+    if (msg) {
+      msg.className = "muted status-error";
+      msg.textContent = "Choose a rate-card .csv file first.";
+    }
+    return;
+  }
+  const fd = new FormData();
+  fd.append("file", file);
+  if (msg) {
+    msg.className = "muted status-loading";
+    msg.textContent = "Validating and importing MDR rate card...";
+  }
+  try {
+    const res = await apiRequest("/copilot/mdr/rate-cards/import", { method: "POST", body: fd, isMultipart: true });
+    if (msg) {
+      msg.className = "muted status-success";
+      msg.textContent = `Imported ${res.importedCount} rate card(s), rejected ${res.rejectedCount}. [${res.provenanceLabel}]`;
+    }
+    const list = await apiRequestOptional("/copilot/mdr/rate-cards");
+    renderRateCardList(list || []);
+  } catch (err) {
+    if (msg) {
+      msg.className = "muted status-error";
+      msg.textContent = `Rate-card import failed: ${err.message}`;
+    }
+  }
+}
+
+async function transitionRateCardStatus(id, status) {
+  const msg = document.getElementById("rateCardStatusMsg");
+  try {
+    await apiRequest(`/copilot/mdr/rate-cards/${id}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status }),
+    });
+    if (msg) {
+      msg.className = "muted status-success";
+      msg.textContent = `Rate card #${id} updated to ${status}.`;
+    }
+    const list = await apiRequestOptional("/copilot/mdr/rate-cards");
+    renderRateCardList(list || []);
+  } catch (err) {
+    if (msg) {
+      msg.className = "muted status-error";
+      msg.textContent = `Update failed: ${err.message}`;
+    }
+  }
+}
+
+async function loadGrowthDesk() {
+  const cat = document.getElementById("gdCategoryFilter")?.value || "";
+  const opp = document.getElementById("gdOppFilter")?.value || "ALL";
+  const badge = document.getElementById("growthDeskScopeBadge");
+  const notice = document.getElementById("gdScopeNotice");
+  const summary = document.getElementById("gdSummaryGrid");
+  const tbody = document.getElementById("gdTableBody");
+  if (!tbody) return;
+  try {
+    const qs = new URLSearchParams();
+    if (cat.trim()) qs.set("category", cat.trim());
+    if (opp && opp !== "ALL") qs.set("opportunity", opp);
+    const data = await apiRequest(`/growth-desk/merchants?${qs.toString()}`);
+    if (badge) {
+      badge.textContent = data.internalRoleAuthorized ? "INTERNAL GROWTH ROLE" : "SYNTHETIC SCOPE ONLY";
+      badge.className = `badge ${data.internalRoleAuthorized ? "badge-success" : "badge-pending"}`;
+    }
+    if (notice) notice.textContent = data.scopeNotice || "";
+    if (summary) {
+      summary.innerHTML = `
+        <div><small>Visible Merchants</small><strong>${data.totalMerchants || 0}</strong></div>
+        <div><small>High Priority</small><strong>${data.highPriorityCount || 0}</strong></div>`;
+    }
+    const rows = data.merchants || [];
+    tbody.innerHTML = rows.length === 0
+      ? `<tr><td colspan="8" class="muted">No matching merchants in your authorized scope. Load a demo dataset or upload a ledger first.</td></tr>`
+      : rows.map((m) => `
+          <tr>
+            <td><strong>${escapeHtml(m.merchantId)}</strong></td>
+            <td>${escapeHtml(m.merchantCategory)}</td>
+            <td>${escapeHtml(m.volumeBand)}</td>
+            <td>${m.paytmSharePct != null ? `${Number(m.paytmSharePct).toFixed(1)}%` : "N/A"} (${Number(m.providerCoveragePct).toFixed(0)}% cov)</td>
+            <td>${escapeHtml(m.merchantSegment)} (${(Number(m.opportunityProbability || 0) * 100).toFixed(0)}%)</td>
+            <td><strong>${escapeHtml(m.opportunityClass)}</strong><div class="muted" style="font-size:11.5px;">${escapeHtml(m.productFit)}</div></td>
+            <td><span class="badge badge-neutral">${escapeHtml(m.engagementStatus)}</span></td>
+            <td>
+              <button class="btn-secondary" type="button" onclick="updateGrowthEngagement('${escapeHtml(m.merchantId)}','${escapeHtml(m.opportunityClass)}','${escapeHtml(m.productFit)}','ENGAGEMENT_PLANNED')">Plan</button>
+              <button class="btn-secondary" type="button" onclick="updateGrowthEngagement('${escapeHtml(m.merchantId)}','${escapeHtml(m.opportunityClass)}','${escapeHtml(m.productFit)}','APPROVED')">Approve</button>
+            </td>
+          </tr>`).join("");
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="8" class="muted">Growth Desk unavailable: ${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+async function updateGrowthEngagement(merchantId, opportunityClass, productFit, engagementStatus) {
+  try {
+    await apiRequest("/growth-desk/engagements", {
+      method: "POST",
+      body: JSON.stringify({ merchantId, opportunityClass, productFit, engagementStatus }),
+    });
+    await loadGrowthDesk();
+  } catch (err) {
+    const notice = document.getElementById("gdScopeNotice");
+    if (notice) notice.textContent = `Could not update engagement: ${err.message}`;
+  }
+}
+
+const DEMO_GALLERY_ITEMS = [
+  { key: "healthy_high_paytm", scenarioKey: "HEALTHY_MERCHANT", file: "../demo-data/merchants/healthy_high_paytm.csv", merchantName: "FreshBasket Kirana (Synthetic)", scenario: "Healthy High Paytm Share", dateRange: "2026-10-20 to 2026-11-15", txCount: 45, coverage: "100%", focus: "Retention & NO_ACTION_REQUIRED" },
+  { key: "high_volume_low_paytm", scenarioKey: "UPI_OPPORTUNITY_MERCHANT", file: "../demo-data/merchants/high_volume_low_paytm.csv", merchantName: "SpiceRoute Bistro (Synthetic)", scenario: "High Volume / Low Paytm Share", dateRange: "2026-10-20 to 2026-11-15", txCount: 50, coverage: "100%", focus: "Payment Share Growth" },
+  { key: "unknown_provider", scenarioKey: "HIGH_TICKET_RISK_MERCHANT", file: "../demo-data/merchants/unknown_provider.csv", merchantName: "StyleHub Apparel (Synthetic)", scenario: "Incomplete Provider Attribution", dateRange: "2026-10-20 to 2026-11-13", txCount: 40, coverage: "25%", focus: "Coverage Gating & UNKNOWN Handling" },
+  { key: "card_opportunity", scenarioKey: "PAYMENT_FAILURE_MERCHANT", file: "../demo-data/merchants/card_opportunity.csv", merchantName: "VoltTech Electronics (Synthetic)", scenario: "High Card & POS Opportunity", dateRange: "2026-10-20 to 2026-11-14", txCount: 44, coverage: "100%", focus: "POS / Card Acceptance & MDR Simulation" },
+  { key: "high_ticket_failure", scenarioKey: "HIGH_TICKET_RISK_MERCHANT", file: "../demo-data/merchants/high_ticket_failure.csv", merchantName: "OakCraft Furniture (Synthetic)", scenario: "High-Ticket Checkout Failures", dateRange: "2026-10-20 to 2026-11-15", txCount: 48, coverage: "100%", focus: "PG Super Router & Limit Failures" },
+  { key: "settlement_delay", scenarioKey: "SETTLEMENT_DELAY_MERCHANT", file: "../demo-data/merchants/settlement_delay.csv", merchantName: "CarePlus Pharmacy (Synthetic)", scenario: "Settlement Delays & Pending Hold", dateRange: "2026-10-20 to 2026-11-14", txCount: 42, coverage: "100%", focus: "Settlement SLA & Reconciliation" },
+  { key: "no_action_required", scenarioKey: "HEALTHY_MERCHANT", file: "../demo-data/merchants/no_action_required.csv", merchantName: "DailyDairy Essentials (Synthetic)", scenario: "100% Healthy Acceptance", dateRange: "2026-10-20 to 2026-11-14", txCount: 40, coverage: "100%", focus: "NO_ACTION_REQUIRED Benchmark" },
+];
+
+function renderDemoGallery() {
+  const grid = document.getElementById("demoGalleryGrid");
+  if (!grid) return;
+  grid.innerHTML = DEMO_GALLERY_ITEMS.map((item) => `
+    <div class="mix-subcard">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong>${escapeHtml(item.merchantName)}</strong>
+        <span class="badge badge-neutral">${item.txCount} txns</span>
+      </div>
+      <div class="muted" style="margin-top:4px;"><strong>Scenario:</strong> ${escapeHtml(item.scenario)}</div>
+      <div class="muted"><strong>Dates:</strong> ${escapeHtml(item.dateRange)} &middot; <strong>Coverage:</strong> ${escapeHtml(item.coverage)}</div>
+      <div class="muted" style="margin-bottom:8px;"><strong>Focus:</strong> ${escapeHtml(item.focus)}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a class="btn-secondary" href="${escapeHtml(item.file)}" download>Download CSV</a>
+        <button class="btn-primary-sm" type="button" onclick="loadGalleryScenario('${escapeHtml(item.scenarioKey)}')">Load into Workspace</button>
+      </div>
+    </div>`).join("");
+}
+
+async function loadGalleryScenario(scenarioKey) {
+  const statusEl = document.getElementById("demoGalleryStatus");
+  if (statusEl) {
+    statusEl.className = "muted status-loading";
+    statusEl.textContent = `Loading synthetic scenario ${scenarioKey}...`;
+  }
+  try {
+    const res = await apiRequest(`/demo/scenarios/${encodeURIComponent(scenarioKey)}/load`, { method: "POST" });
+    if (state.session?.user) {
+      state.session.user.activeMerchantId = res.merchantId;
+      state.session.user.merchantName = res.merchantName;
+      saveSession(state.session);
+      applyUserProfile(state.session.user);
+    }
+    if (statusEl) {
+      statusEl.className = "muted status-success";
+      statusEl.textContent = `${res.message} [${res.dataLabel}]`;
+    }
+    await loadDashboard();
+    activateView("copilot");
+  } catch (err) {
+    if (statusEl) {
+      statusEl.className = "muted status-error";
+      statusEl.textContent = `Could not load scenario: ${err.message}`;
+    }
+  }
 }
 
 initializeApp();
