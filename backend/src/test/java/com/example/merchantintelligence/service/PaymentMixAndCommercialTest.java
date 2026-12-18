@@ -390,7 +390,7 @@ class PaymentMixAndCommercialTest {
         .andExpect(jsonPath("$.totalVolumeCount").value(6))
         .andExpect(jsonPath("$.providerValueCoveragePct").value(100.0))
         .andExpect(jsonPath("$.paytmPaymentSharePct").value(33.33))
-        .andExpect(jsonPath("$.calculationVersion").value("5.0.0"));
+        .andExpect(jsonPath("$.calculationVersion").value("6.0.0"));
 
     mockMvc.perform(get("/api/copilot/opportunity-score").header("Authorization", auth))
         .andExpect(status().isOk())

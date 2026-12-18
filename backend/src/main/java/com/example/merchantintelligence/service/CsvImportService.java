@@ -3,6 +3,7 @@ package com.example.merchantintelligence.service;
 import com.example.merchantintelligence.dto.SyncResultResponse;
 import com.example.merchantintelligence.dto.TransactionResponse;
 import com.example.merchantintelligence.model.MerchantUser;
+import com.example.merchantintelligence.model.PaymentFlow;
 import com.example.merchantintelligence.model.PaymentProvider;
 import com.example.merchantintelligence.model.ProviderSource;
 import com.example.merchantintelligence.model.Transaction;
@@ -219,6 +220,7 @@ public class CsvImportService {
     Integer providerSourceCol = findColumn(colIndex, "provider_source", "attribution_source");
     Integer merchantCategoryCol = findColumn(colIndex, "merchant_category", "mcc_category");
     Integer locationTierCol = findColumn(colIndex, "merchant_location_tier", "location_tier", "city_tier");
+    Integer flowCol = findColumn(colIndex, "payment_flow", "flow", "checkout_flow", "acceptance_flow");
 
     List<Transaction> rows = new ArrayList<>();
     List<String> rowErrors = new ArrayList<>();
@@ -325,6 +327,9 @@ public class CsvImportService {
         if (!cat.isBlank()) tx.setMerchantCategory(truncate(cat, 64));
         String tier = readCell(cells, locationTierCol, "");
         if (!tier.isBlank()) tx.setMerchantLocationTier(truncate(tier, 32));
+        // Payment flow: ONLY explicit flow column; never infer from method or provider alone.
+        PaymentFlow flow = PaymentFlow.parseExplicit(readCell(cells, flowCol, ""));
+        tx.setPaymentFlow(flow.name());
         rows.add(tx);
       } catch (IllegalArgumentException rowEx) {
         rejectedCount++;

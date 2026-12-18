@@ -42,6 +42,20 @@ public final class PaymentMixPayload {
   ) {
   }
 
+  public record PaymentFlowStat(
+      String paymentFlow,
+      long count,
+      long successCount,
+      long failedCount,
+      BigDecimal valueInr,
+      double valueSharePct,
+      double countSharePct,
+      Double successRatePct,
+      Double failureRatePct,
+      String flowOpportunityHint
+  ) {
+  }
+
   public record PaymentMixAlert(
       String alertKey,
       String severity,
@@ -71,11 +85,43 @@ public final class PaymentMixPayload {
       double unknownProviderSharePct,
       List<PaymentMethodStat> paymentMethods,
       List<ProviderStat> providers,
+      List<PaymentFlowStat> paymentFlows,
+      List<String> flowOpportunityIndicators,
       List<PaymentMixAlert> alerts,
       List<String> dataQualityNotes,
       String calculationVersion,
       LocalDateTime analyzedAt
   ) {
+    public PaymentMixReport(
+        String merchantId,
+        long totalVolumeCount,
+        long successfulCount,
+        BigDecimal totalValueInr,
+        BigDecimal successfulValueInr,
+        BigDecimal eligibleValueInr,
+        BigDecimal avgTicketInr,
+        BigDecimal classifiedEligibleValueInr,
+        long classifiedCount,
+        double providerValueCoveragePct,
+        double providerCountCoveragePct,
+        Double paytmPaymentSharePct,
+        String paytmShareExplanation,
+        Double paytmCountSharePct,
+        Double otherProviderSharePct,
+        double unknownProviderSharePct,
+        List<PaymentMethodStat> paymentMethods,
+        List<ProviderStat> providers,
+        List<PaymentMixAlert> alerts,
+        List<String> dataQualityNotes,
+        String calculationVersion,
+        LocalDateTime analyzedAt) {
+      this(merchantId, totalVolumeCount, successfulCount, totalValueInr, successfulValueInr,
+          eligibleValueInr, avgTicketInr, classifiedEligibleValueInr, classifiedCount,
+          providerValueCoveragePct, providerCountCoveragePct, paytmPaymentSharePct,
+          paytmShareExplanation, paytmCountSharePct, otherProviderSharePct, unknownProviderSharePct,
+          paymentMethods, providers, List.of(), List.of(), alerts, dataQualityNotes,
+          calculationVersion, analyzedAt);
+    }
   }
 
   public record MerchantOpportunityScore(

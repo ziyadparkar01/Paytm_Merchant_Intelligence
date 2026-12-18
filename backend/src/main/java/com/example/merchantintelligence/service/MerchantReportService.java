@@ -27,6 +27,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -252,6 +253,30 @@ public class MerchantReportService {
         }
       }
 
+      // Payment-Flow Intelligence (independent from Method and Provider)
+      pdf.sectionHeading("Payment-Flow Intelligence (QR / POS / Link / PG)");
+      Map<String, long[]> flowCounts = new java.util.LinkedHashMap<>();
+      for (Transaction t : collections) {
+        String fl = t.getPaymentFlow();
+        long[] pair = flowCounts.computeIfAbsent(fl, k -> new long[2]);
+        pair[0]++;
+        if ("SUCCESS".equalsIgnoreCase(t.getStatus())) pair[1]++;
+      }
+      if (!flowCounts.isEmpty()) {
+        List<String[]> flowRows = new ArrayList<>();
+        for (var entry : flowCounts.entrySet()) {
+          long tot = entry.getValue()[0];
+          long ok = entry.getValue()[1];
+          String okRate = tot >= 3 ? formatPct(ok * 100.0 / tot) : "N/A (<3 txns)";
+          flowRows.add(new String[] {safeAscii(entry.getKey()), String.valueOf(tot), okRate});
+        }
+        pdf.alignedTable(
+            new String[] {"Payment Flow", "Transactions", "Success Rate"},
+            new float[] {220f, 120f, 175f},
+            new int[] {0, 1, 1},
+            flowRows);
+      }
+
       // D. Merchant Segmentation & Analytics
       pdf.sectionHeading("D. Merchant Segmentation & Analytics");
       if (latestRec == null) {
@@ -299,6 +324,8 @@ public class MerchantReportService {
                     "Modeled estimate only, not guaranteed"}
             ));
         pdf.paragraph("Assessment Summary: " + safeAscii(orNa(latestRec.merchantBenefitSummary())), TEXT_DARK);
+        pdf.paragraph("Product Suitability & Dual-Party Economics: Recommended action " + safeAscii(orNa(latestRec.recommendedAction()))
+            + " is constrained by compliance guardrails (no customer surcharges). Paytm benefit depends on retaining/growing eligible classified volume; actual MDR contribution requires an approved rate card and verified processing cost inputs.", TEXT_MUTED);
       }
 
       // F. MDR Scenario Analysis
@@ -403,6 +430,13 @@ public class MerchantReportService {
                   formatInr(fva.forecastErrorInr()), safeAscii(orNa(fva.modelVersion())))
               : "Forecast vs Actual: Not comparable (" + safeAscii(orNa(fva.explanation())) + ")", TEXT_DARK);
         }
+      }
+
+      // Weekly Intelligence Digest
+      pdf.sectionHeading("Weekly Intelligence Review");
+      pdf.bullet("Freshness: " + safeAscii(weekly.dataFreshnessLabel()) + " | Approved actions: " + weekly.approvedOrCompletedCount());
+      if (weekly.periodComparison() != null && weekly.periodComparison().availabilityNote() != null) {
+        pdf.bullet("Period comparison: " + safeAscii(weekly.periodComparison().availabilityNote()));
       }
 
       // I. Suggested Next Steps

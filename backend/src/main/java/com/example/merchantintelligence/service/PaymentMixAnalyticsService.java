@@ -1,10 +1,12 @@
 package com.example.merchantintelligence.service;
 
+import com.example.merchantintelligence.dto.PaymentMixPayload.PaymentFlowStat;
 import com.example.merchantintelligence.dto.PaymentMixPayload.PaymentMethodStat;
 import com.example.merchantintelligence.dto.PaymentMixPayload.PaymentMixAlert;
 import com.example.merchantintelligence.dto.PaymentMixPayload.PaymentMixReport;
 import com.example.merchantintelligence.dto.PaymentMixPayload.ProviderStat;
 import com.example.merchantintelligence.model.MerchantUser;
+import com.example.merchantintelligence.model.PaymentFlow;
 import com.example.merchantintelligence.model.PaymentProvider;
 import com.example.merchantintelligence.model.Transaction;
 import com.example.merchantintelligence.repository.MerchantUserRepository;
@@ -89,6 +91,10 @@ public class PaymentMixAnalyticsService {
     for (PaymentProvider p : PaymentProvider.values()) {
       providerMap.put(p, new ProviderAccumulator());
     }
+    Map<PaymentFlow, MethodAccumulator> flowMap = new EnumMap<>(PaymentFlow.class);
+    for (PaymentFlow f : PaymentFlow.values()) {
+      flowMap.put(f, new MethodAccumulator());
+    }
 
     for (Transaction tx : collections) {
       BigDecimal amount = safePositiveAmount(tx.getAmount());
@@ -120,6 +126,17 @@ public class PaymentMixAnalyticsService {
         pa.successCount++;
         pa.eligibleValueInr = pa.eligibleValueInr.add(amount);
       }
+
+      PaymentFlow flow = PaymentFlow.parseExplicit(tx.getPaymentFlow());
+      MethodAccumulator fa = flowMap.get(flow);
+      fa.count++;
+      fa.valueInr = fa.valueInr.add(amount);
+      if (isSuccess) {
+        fa.successCount++;
+        fa.successfulValueInr = fa.successfulValueInr.add(amount);
+      } else if (isFailed) {
+        fa.failedCount++;
+      }
     }
 
     BigDecimal totalValueScaled = totalValueInr.setScale(2, RoundingMode.HALF_UP);
@@ -132,6 +149,8 @@ public class PaymentMixAnalyticsService {
         methodMap, totalVolumeCount, totalValueScaled);
     List<ProviderStat> providerStats = buildProviderStats(
         providerMap, totalVolumeCount, totalValueScaled, eligibleValueScaled);
+    List<PaymentFlowStat> flowStats = buildFlowStats(flowMap, totalVolumeCount, totalValueScaled);
+    List<String> flowOpportunities = buildFlowOpportunityIndicators(flowStats, totalVolumeCount);
 
     ProviderAccumulator unknownAcc = providerMap.get(PaymentProvider.UNKNOWN);
     ProviderAccumulator paytmAcc = providerMap.get(PaymentProvider.PAYTM);
@@ -207,10 +226,60 @@ public class PaymentMixAnalyticsService {
         unknownProviderSharePct,
         methodStats,
         providerStats,
+        flowStats,
+        flowOpportunities,
         alerts,
         dataQualityNotes,
-        CALCULATION_VERSION,
+        "6.0.0",
         LocalDateTime.now());
+  }
+
+  private List<PaymentFlowStat> buildFlowStats(
+      Map<PaymentFlow, MethodAccumulator> flowMap,
+      long totalVolumeCount,
+      BigDecimal totalValueScaled) {
+    List<PaymentFlowStat> out = new ArrayList<>();
+    for (Map.Entry<PaymentFlow, MethodAccumulator> entry : flowMap.entrySet()) {
+      MethodAccumulator acc = entry.getValue();
+      if (acc.count == 0) continue;
+      BigDecimal val = acc.valueInr.setScale(2, RoundingMode.HALF_UP);
+      Double succPct = acc.count >= 3 ? pctLong(acc.successCount, acc.count) : null;
+      Double failPct = acc.count >= 3 ? pctLong(acc.failedCount, acc.count) : null;
+      String hint = switch (entry.getKey()) {
+        case QR -> "In-store QR acceptance flow (candidate for Dynamic QR / Soundbox retention)";
+        case POS_CARD_MACHINE -> "Card terminal / POS flow (candidate for Paytm All-in-One POS / EMI)";
+        case PAYMENT_LINK -> "Remote Payment Link flow (candidate for Paytm Payment Links)";
+        case PG_CHECKOUT -> "Online Payment Gateway checkout (candidate for Paytm PG / Super Router)";
+        case OTHER_CHANNEL -> "Explicitly tagged alternate acceptance channel";
+        case UNKNOWN -> "Checkout flow not explicitly identified in source data";
+      };
+      out.add(new PaymentFlowStat(
+          entry.getKey().name(), acc.count, acc.successCount, acc.failedCount,
+          val, pctBigDecimal(val, totalValueScaled), pctLong(acc.count, totalVolumeCount),
+          succPct, failPct, hint));
+    }
+    return out;
+  }
+
+  private List<String> buildFlowOpportunityIndicators(List<PaymentFlowStat> flows, long totalCount) {
+    if (totalCount == 0 || flows.isEmpty()) return List.of();
+    List<String> indicators = new ArrayList<>();
+    long unknownCount = flows.stream()
+        .filter(f -> PaymentFlow.UNKNOWN.name().equals(f.paymentFlow()))
+        .mapToLong(PaymentFlowStat::count).sum();
+    if (unknownCount == totalCount) {
+      indicators.add("Payment flow is UNKNOWN across all rows; checkout surface opportunities cannot be established without explicit flow data.");
+      return indicators;
+    }
+    for (PaymentFlowStat f : flows) {
+      if (PaymentFlow.UNKNOWN.name().equals(f.paymentFlow())) continue;
+      if (f.failureRatePct() != null && f.failureRatePct() >= 10.0) {
+        indicators.add(f.paymentFlow() + " flow shows " + f.failureRatePct() + "% failure rate across " + f.count() + " txns.");
+      } else if (f.valueSharePct() >= 25.0) {
+        indicators.add(f.paymentFlow() + " accounts for " + f.valueSharePct() + "% of observed payment value.");
+      }
+    }
+    return indicators;
   }
 
   private List<PaymentMethodStat> buildMethodStats(

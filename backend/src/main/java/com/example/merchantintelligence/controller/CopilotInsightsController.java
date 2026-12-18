@@ -8,6 +8,8 @@ import com.example.merchantintelligence.security.JwtSessionService.Authenticated
 import com.example.merchantintelligence.service.CopilotService;
 import com.example.merchantintelligence.service.MerchantAlertService;
 import com.example.merchantintelligence.service.MerchantAlertService.MerchantAlert;
+import com.example.merchantintelligence.service.MerchantGrowthDecisionEngine;
+import com.example.merchantintelligence.service.MerchantGrowthDecisionEngine.GrowthDecisionResult;
 import com.example.merchantintelligence.service.MerchantReportService;
 import com.example.merchantintelligence.service.WeeklyIntelligenceService;
 import com.example.merchantintelligence.service.WeeklyIntelligenceService.WeeklySummaryResponse;
@@ -35,16 +37,25 @@ public class CopilotInsightsController {
   private final MerchantAlertService alertService;
   private final MerchantReportService reportService;
   private final WeeklyIntelligenceService weeklyIntelligenceService;
+  private final MerchantGrowthDecisionEngine decisionEngine;
 
   public CopilotInsightsController(CopilotService copilotService) {
-    this(copilotService, null, null, null);
+    this(copilotService, null, null, null, null);
   }
 
   public CopilotInsightsController(
       CopilotService copilotService,
       MerchantAlertService alertService,
       MerchantReportService reportService) {
-    this(copilotService, alertService, reportService, null);
+    this(copilotService, alertService, reportService, null, null);
+  }
+
+  public CopilotInsightsController(
+      CopilotService copilotService,
+      MerchantAlertService alertService,
+      MerchantReportService reportService,
+      WeeklyIntelligenceService weeklyIntelligenceService) {
+    this(copilotService, alertService, reportService, weeklyIntelligenceService, null);
   }
 
   @Autowired
@@ -52,11 +63,13 @@ public class CopilotInsightsController {
       CopilotService copilotService,
       MerchantAlertService alertService,
       MerchantReportService reportService,
-      WeeklyIntelligenceService weeklyIntelligenceService) {
+      WeeklyIntelligenceService weeklyIntelligenceService,
+      MerchantGrowthDecisionEngine decisionEngine) {
     this.copilotService = copilotService;
     this.alertService = alertService;
     this.reportService = reportService;
     this.weeklyIntelligenceService = weeklyIntelligenceService;
+    this.decisionEngine = decisionEngine;
   }
 
   @GetMapping("/insights/data-quality")
@@ -96,6 +109,12 @@ public class CopilotInsightsController {
   public WeeklySummaryResponse weeklySummary(
       @AuthenticationPrincipal AuthenticatedMerchant principal) {
     return weeklyIntelligenceService.getWeeklySummary(principal.subject());
+  }
+
+  @GetMapping("/growth-decision")
+  public GrowthDecisionResult growthDecision(
+      @AuthenticationPrincipal AuthenticatedMerchant principal) {
+    return decisionEngine.evaluateActiveMerchant(principal.subject());
   }
 
   @GetMapping("/report/export")

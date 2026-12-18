@@ -93,6 +93,9 @@ public class Transaction {
   @Column(name = "merchant_location_tier", length = 32)
   private String merchantLocationTier;
 
+  @Column(name = "payment_flow", length = 32)
+  private String paymentFlow;
+
   public Transaction() {
   }
 
@@ -297,5 +300,15 @@ public class Transaction {
 
   public void setMerchantLocationTier(String merchantLocationTier) {
     this.merchantLocationTier = merchantLocationTier;
+  }
+
+  public String getPaymentFlow() {
+    return paymentFlow == null || paymentFlow.isBlank()
+        ? PaymentFlow.UNKNOWN.name()
+        : paymentFlow;
+  }
+
+  public void setPaymentFlow(String paymentFlow) {
+    this.paymentFlow = paymentFlow;
   }
 }
