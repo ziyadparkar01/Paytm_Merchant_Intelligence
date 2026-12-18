@@ -2255,6 +2255,29 @@ async function handleCsvUpload() {
   }
 }
 
+async function loadPanelDemoCsv() {
+  const button = document.getElementById("loadPanelDemoBtn");
+  const status = document.getElementById("panelDemoStatus");
+  if (button) button.disabled = true;
+  if (status) status.textContent = "Loading sample transactions...";
+  try {
+    const sample = await fetch("demo/panel_demo_electronics.csv");
+    if (!sample.ok) throw new Error("Sample CSV could not be downloaded.");
+    const data = await sample.blob();
+    const form = new FormData();
+    form.append("file", data, "panel_demo_electronics.csv");
+    const result = await apiRequest("/transactions/import", { method: "POST", body: form });
+    state.copilot.lastImportResult = result;
+    renderValidationCard(result, state.copilot.status || null);
+    if (status) status.textContent = `${result.importedCount ?? result.insertedCount ?? "Sample"} transactions loaded. Run analysis below.`;
+    await loadDashboard();
+  } catch (error) {
+    if (status) status.textContent = `Could not load sample: ${error.message}`;
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 async function loadDashboard() {
   try {
     const [dashboard, insights, periodMetrics, smartAnalytics, reconciliation] = await Promise.all([
@@ -2583,6 +2606,7 @@ document.getElementById("grantConsentBtn")?.addEventListener("click", handleGran
 document.getElementById("withdrawConsentBtn")?.addEventListener("click", handleWithdrawConsent);
 document.getElementById("runCopilotBtn")?.addEventListener("click", handleRunCopilot);
 document.getElementById("uploadCsvBtn")?.addEventListener("click", handleCsvUpload);
+document.getElementById("loadPanelDemoBtn")?.addEventListener("click", loadPanelDemoCsv);
 document.getElementById("uploadPostCsvBtn")?.addEventListener("click", () => handlePostInterventionUpload());
 document.getElementById("measureImpactBtn")?.addEventListener("click", () => handleMeasureImpact());
 
@@ -2819,7 +2843,7 @@ async function handleDownloadDemoPostCsv() {
     a.href = url;
     a.download = `demo-post-${key.toLowerCase()}.csv`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
     if (statusEl) statusEl.textContent = "Downloaded paired post-intervention CSV for upload in Step C below.";
   } catch (err) {
     if (statusEl) statusEl.textContent = `Download failed: ${err.message}`;
@@ -2827,7 +2851,10 @@ async function handleDownloadDemoPostCsv() {
 }
 
 async function handleExportPdfReport() {
-  const statusEl = document.getElementById("demoScenarioStatus");
+  const statusEl = document.getElementById("reportExportStatus");
+  const button = document.getElementById("exportReportBtn");
+  if (button) button.disabled = true;
+  if (statusEl) statusEl.textContent = "Preparing PDF...";
   try {
     const headers = state.session?.token ? { Authorization: `Bearer ${state.session.token}` } : {};
     const resp = await fetch(`${API_BASE}/copilot/report/export`, { headers });
@@ -2837,11 +2864,15 @@ async function handleExportPdfReport() {
     const a = document.createElement("a");
     a.href = url;
     a.download = "merchant-copilot-report.pdf";
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
-    if (statusEl) statusEl.textContent = "Exported Merchant Action & Impact PDF report.";
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    if (statusEl) statusEl.textContent = "Analysis PDF downloaded.";
   } catch (err) {
     if (statusEl) statusEl.textContent = `Report export failed: ${err.message}`;
+  } finally {
+    if (button) button.disabled = false;
   }
 }
 

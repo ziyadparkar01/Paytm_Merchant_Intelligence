@@ -6,7 +6,7 @@
   <title>Paytm Merchant Intelligence</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -101,6 +101,14 @@
 
     <div class="view-section active-view" data-view="copilot">
       <div class="workflow-intro"><span class="workflow-kicker">1 OF 3 · START</span><h2>Start with your transactions</h2><p>Grant consent, upload a statement, then run the analysis.</p></div>
+      <div class="demo-quickstart">
+        <div><span class="demo-quickstart-label">PANEL DEMO · SYNTHETIC</span><strong>Try the electronics merchant story</strong><span>72 transactions · high-value UPI failures · mixed providers</span></div>
+        <div class="demo-quickstart-actions">
+          <button id="loadPanelDemoBtn" class="btn-primary-sm" type="button">Load sample data</button>
+          <a class="btn-secondary" href="demo/panel_demo_electronics.csv" download="panel_demo_electronics.csv">Download CSV</a>
+        </div>
+      </div>
+      <div id="panelDemoStatus" class="muted" role="status" aria-live="polite"></div>
       <div class="journey-stepper" id="journeyStepper">
         <div class="workflow-stage" data-stage="1">
           <div class="workflow-stage-head"><span class="stage-kicker">STAGE 1</span><strong>Understand</strong></div>
@@ -254,7 +262,6 @@
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <span id="copilotAiBadge" class="badge badge-neutral">ENGINE: —</span>
-            <button id="exportReportBtn" class="btn-secondary" type="button" data-i18n="export_pdf_btn">Export Action &amp; Impact PDF</button>
             <button id="runCopilotBtn" class="btn-primary-sm" type="button" data-i18n="analyze_btn">Analyze Business &amp; Recommend</button>
           </div>
         </div>
@@ -297,6 +304,11 @@
     </div>
     <div class="view-section" data-view="decision">
       <div class="workflow-intro"><span class="workflow-kicker">3 OF 3 · DECIDE</span><h2>Choose your next step</h2><p>Compare options, approve or decline, and track the result.</p></div>
+      <div class="report-download">
+        <div><strong>Analysis report</strong><span>Download the insights and recorded decision as a PDF.</span></div>
+        <button id="exportReportBtn" class="btn-secondary" type="button" data-i18n="export_pdf_btn">Download analysis PDF</button>
+      </div>
+      <div id="reportExportStatus" class="muted" role="status" aria-live="polite"></div>
 
       <section class="panel hidden" id="copilotActionReviewCard">
         <div class="panel-head">

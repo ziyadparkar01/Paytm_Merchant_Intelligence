@@ -9,6 +9,15 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 const indexHtml = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const appJs = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
 
+test("panel demo sample is downloadable and wired to the importer", () => {
+  assert.match(indexHtml, /id="loadPanelDemoBtn"/);
+  assert.match(indexHtml, /demo\/panel_demo_electronics\.csv/);
+  assert.match(appJs, /async function loadPanelDemoCsv\(/);
+  const served = fs.readFileSync(path.join(ROOT, "demo", "panel_demo_electronics.csv"));
+  const source = fs.readFileSync(path.join(ROOT, "..", "demo-data", "merchants", "panel_demo_electronics.csv"));
+  assert.deepEqual(served, source);
+});
+
 test("merchant journey has separate start, insight, decision, and tools views", () => {
   for (const view of ["copilot", "insights", "decision", "tools"]) {
     assert.match(indexHtml, new RegExp(`data-view="${view}"`));

@@ -18,7 +18,7 @@
       weekly_heading: "Weekly Business Review",
       analyze_btn: "Analyze Business & Recommend",
       load_demo_btn: "Load Scenario Data",
-      export_pdf_btn: "Export Action & Impact PDF",
+      export_pdf_btn: "Download analysis PDF",
       simulate_mdr_btn: "Simulate MDR Scenario",
     },
     hi: {
@@ -39,7 +39,7 @@
       weekly_heading: "साप्ताहिक व्यवसाय समीक्षा (Weekly Review)",
       analyze_btn: "विश्लेषण चलाएं (Analyze)",
       load_demo_btn: "डेमो डेटा लोड करें",
-      export_pdf_btn: "PDF रिपोर्ट डाउनलोड करें",
+      export_pdf_btn: "विश्लेषण PDF डाउनलोड करें",
       simulate_mdr_btn: "MDR सिम्युलेट करें",
     },
     kn: {
@@ -60,7 +60,7 @@
       weekly_heading: "ವಾರದ ವ್ಯಾಪಾರ ವಿಮರ್ಶೆ (Weekly Review)",
       analyze_btn: "ವಿಶ್ಲೇಷಣೆ ನಡೆಸಿ (Analyze)",
       load_demo_btn: "ಡೆಮೋ ಡೇಟಾ ಲೋಡ್ ಮಾಡಿ",
-      export_pdf_btn: "PDF ವರದಿ ರಫ್ತು ಮಾಡಿ",
+      export_pdf_btn: "ವಿಶ್ಲೇಷಣೆಯ PDF ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
       simulate_mdr_btn: "MDR ಸಿಮ್ಯುಲೇಟ್ ಮಾಡಿ",
     },
   };

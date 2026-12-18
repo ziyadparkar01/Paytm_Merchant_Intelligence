@@ -2,6 +2,8 @@
 
 All datasets in this folder are **100% synthetic, deterministic, PII-free** CSV files generated with fixed seeds for demonstrating **Paytm Merchant Growth Intelligence**.
 
+For the panel demo, use `merchants/panel_demo_electronics.csv`. It has 72 synthetic transactions over 28 days, explicit provider and flow fields, and high-value UPI failures. Regenerate it with `python3 scripts/generate_panel_demo.py` from the repository root. The script also writes a matching copy to `frontend/demo/` for the app's one-click loader.
+
 - **Merchants (`merchants/`):**
   - `healthy_high_paytm.csv` — 45 txns, high Paytm share & healthy acceptance.
   - `high_volume_low_paytm.csv` — 50 txns, high UPI/Card volume with low Paytm share.

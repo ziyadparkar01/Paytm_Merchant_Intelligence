@@ -45,6 +45,21 @@ import org.springframework.test.context.ActiveProfiles;
 @ActiveProfiles("test")
 class Phase6IntegrationAndDecisionTest {
 
+  @Test
+  void panelDemoCsvImportsAndProducesEvidenceBackedDecision() throws Exception {
+    byte[] data = Files.readAllBytes(Paths.get("../demo-data/merchants/panel_demo_electronics.csv"));
+    var parsed = csvImportService.parseCsvDetailed("SYNTH_PANEL", new ByteArrayInputStream(data));
+    assertThat(parsed.rejectedCount()).isZero();
+    assertThat(parsed.transactions()).hasSize(72);
+    PaymentMixReport mix = paymentMixService.analyzeTransactions("SYNTH_PANEL", parsed.transactions());
+    assertThat(mix.providerValueCoveragePct()).isEqualTo(100.0);
+    GrowthDecisionResult decision = decisionEngine.evaluate(null, "SYNTH_PANEL", parsed.transactions());
+    assertThat(decision.modelVersion()).isEqualTo("2.1.0");
+    assertThat(decision.predictionReliability()).isNotEqualTo("UNSUPPORTED_PROFILE");
+    assertThat(decision.supportingEvidence()).isNotEmpty();
+    assertThat(decision.decisionTrace()).isNotEmpty();
+  }
+
   @Autowired
   private MerchantGrowthDecisionEngine decisionEngine;
 

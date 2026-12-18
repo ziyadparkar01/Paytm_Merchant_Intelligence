@@ -117,6 +117,8 @@ Open `http://localhost:5500`. The local frontend calls `http://localhost:8080/ap
 
 ## Try a synthetic scenario
 
+For a short panel demonstration, use **Load sample data** on **Start analysis**, then click **Analyze Business & Recommend**. This loads `demo-data/merchants/panel_demo_electronics.csv`, a reproducible 72-row electronics ledger with explicit provider attribution, high-value UPI failures, and mixed checkout flows. Grant consent first. The same file is available through **Download CSV**. Regenerate it with `python3 scripts/generate_panel_demo.py`.
+
 Use demo login if Google sign-in is not configured, grant consent, and upload `demo-data/merchants/high_ticket_failure.csv`. Run **Analyze Business & Recommend** in AI Copilot, inspect the evidence, and approve or reject the recommendation. The `demo-data/interventions/` directory contains paired ledgers for impact comparison. **Load into Workspace** in the gallery calls the backend demo API. Its relative **Download CSV** links require serving the repository root and may fail on a frontend-only Vercel deployment.
 
 ## Selected API routes
