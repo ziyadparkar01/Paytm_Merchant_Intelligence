@@ -64,13 +64,13 @@
       <button id="logoutBtn" class="btn-logout" type="button">Sign out</button>
     </div>
     <nav id="sidebarNav" aria-label="Primary navigation">
-      <a class="active" href="#copilot" data-view-target="copilot"><span class="nav-icon">&#10024;</span> AI Copilot <span class="nav-pill-tag">CORE</span></a>
-      <a href="#overview" data-view-target="overview"><span class="nav-icon">&#9635;</span> Overview</a>
-      <a href="#analytics" data-view-target="analytics"><span class="nav-icon">&#9670;</span> Analytics</a>
-      <a href="#transactions" data-view-target="transactions"><span class="nav-icon">&#9776;</span> Transactions</a>
-      <a href="#ai-studio" data-view-target="ai-studio"><span class="nav-icon">&#128172;</span> Transaction Chat</a>
+      <a class="active" href="#copilot" data-view-target="copilot"><span class="nav-icon">&#10024;</span> <span data-i18n="nav_copilot">AI Copilot</span> <span class="nav-pill-tag">CORE</span></a>
+      <a href="#overview" data-view-target="overview"><span class="nav-icon">&#9635;</span> <span data-i18n="nav_overview">Overview</span></a>
+      <a href="#analytics" data-view-target="analytics"><span class="nav-icon">&#9670;</span> <span data-i18n="nav_analytics">Analytics</span></a>
+      <a href="#transactions" data-view-target="transactions"><span class="nav-icon">&#9776;</span> <span data-i18n="nav_transactions">Transactions</span></a>
+      <a href="#ai-studio" data-view-target="ai-studio"><span class="nav-icon">&#128172;</span> <span data-i18n="nav_chat">Transaction Chat</span></a>
     </nav>
-    <small id="sidebarEnvNote" class="side-note">&#9679; Consent-controlled workspace</small>
+    <small id="sidebarEnvNote" class="side-note" data-i18n="workspace_note">&#9679; Consent-controlled workspace</small>
   </aside>
   <div id="sidebarBackdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
 
@@ -82,6 +82,11 @@
         <h1 id="pageViewTitle">AI Retention Copilot</h1>
       </div>
       <div class="header-badges">
+        <select id="languageSelect" class="lang-select" aria-label="Language">
+          <option value="en">English</option>
+          <option value="hi">हिन्दी (Hindi)</option>
+          <option value="kn">ಕನ್ನಡ (Kannada)</option>
+        </select>
         <span id="syntheticModeBadge" class="badge badge-pending hidden">SYNTHETIC DEMONSTRATION DATA</span>
         <span id="dpdpHeaderBadge" class="badge badge-pending">DPDP CONSENT: PENDING</span>
         <span id="aiCoreHeaderBadge" class="badge badge-neutral">AI CORE: CHECKING...</span>
@@ -371,6 +376,79 @@
           <div id="impactInterpretationSection" class="impact-subsection"></div>
           <div id="impactForecastSection" class="impact-subsection"></div>
           <div id="impactHistorySection" class="impact-subsection"></div>
+        </div>
+      </section>
+
+      <section class="panel hidden" id="copilotPaymentMixCard">
+        <div class="panel-head">
+          <div>
+            <small>PAYMENT MIX &amp; PROVIDER INTELLIGENCE</small>
+            <h3 data-i18n="payment_mix_heading">Payment Mix &amp; Provider Share</h3>
+          </div>
+          <span id="paymentMixCoverageBadge" class="badge badge-neutral">COVERAGE: —</span>
+        </div>
+        <div id="copilotPaymentMixBody">
+          <div class="muted">Upload a ledger or load a scenario to inspect payment method vs. provider share and attribution coverage.</div>
+        </div>
+      </section>
+
+      <section class="panel hidden" id="copilotOpportunityCard">
+        <div class="panel-head">
+          <div>
+            <small>COMMERCIAL PRIORITISATION &middot; DETERMINISTIC HEURISTIC</small>
+            <h3 data-i18n="opportunity_heading">Commercial Opportunity Priority</h3>
+          </div>
+          <span id="opportunityPriorityBadge" class="badge badge-neutral">PRIORITY: —</span>
+        </div>
+        <div id="copilotOpportunityBody">
+          <div class="muted">Awaiting ledger metrics to score merchant commercial opportunity.</div>
+        </div>
+      </section>
+
+      <section class="panel" id="copilotMdrSimulatorCard">
+        <div class="panel-head">
+          <div>
+            <small>COMMERCIAL STRATEGY &middot; EXPLICIT ASSUMPTIONS</small>
+            <h3 data-i18n="mdr_heading">MDR Commercial Scenario Simulator</h3>
+          </div>
+          <span class="badge badge-info">HYPOTHETICAL SIMULATOR</span>
+        </div>
+        <p class="muted" style="margin-bottom:10px;">
+          Evaluate current vs. proposed MDR in basis points (bps). Missing cost or tax inputs appear as <strong>N/A</strong> and are never invented.
+        </p>
+        <form id="mdrSimForm" class="mdr-form-grid">
+          <label><span>Payment Method</span>
+            <select id="mdrPaymentMethod">
+              <option value="UPI">UPI</option>
+              <option value="CARD">Card</option>
+              <option value="NETBANKING">NetBanking</option>
+            </select>
+          </label>
+          <label><span>Eligible Volume (INR)</span><input id="mdrEligibleVolume" type="number" step="0.01" min="0" placeholder="e.g. 250000" required></label>
+          <label><span>Existing MDR (bps)</span><input id="mdrExistingBps" type="number" step="0.01" min="0" placeholder="e.g. 40" required></label>
+          <label><span>Proposed MDR (bps)</span><input id="mdrProposedBps" type="number" step="0.01" min="0" placeholder="e.g. 25" required></label>
+          <label><span>Expected Added Paytm Vol (INR)</span><input id="mdrAdditionalVolume" type="number" step="0.01" min="0" placeholder="Optional"></label>
+          <label><span>Processing Cost (bps)</span><input id="mdrProcessingCostBps" type="number" step="0.01" min="0" placeholder="Optional (N/A if blank)"></label>
+          <label><span>Merchant Incentive (INR)</span><input id="mdrIncentiveInr" type="number" step="0.01" min="0" placeholder="Optional"></label>
+          <label><span>GST Rate (%)</span><input id="mdrGstRatePct" type="number" step="0.01" min="0" placeholder="Optional (not assumed)"></label>
+          <div class="mdr-form-actions">
+            <button id="runMdrSimBtn" class="btn-primary-sm" type="submit" data-i18n="simulate_mdr_btn">Simulate MDR Scenario</button>
+          </div>
+        </form>
+        <div id="mdrSimStatus" class="muted" style="margin-top:8px;" role="status" aria-live="polite"></div>
+        <div id="mdrSimResult" style="margin-top:12px;"></div>
+      </section>
+
+      <section class="panel hidden" id="copilotWeeklyCard">
+        <div class="panel-head">
+          <div>
+            <small>WEEKLY BUSINESS REVIEW &middot; PERSISTED BATCH DATA</small>
+            <h3 data-i18n="weekly_heading">Weekly Business Review</h3>
+          </div>
+          <span id="weeklyFreshnessBadge" class="badge badge-neutral">BATCH REVIEW</span>
+        </div>
+        <div id="copilotWeeklyBody">
+          <div class="muted">Grant consent and upload transactions to generate your weekly merchant review.</div>
         </div>
       </section>
 
@@ -709,6 +787,7 @@
   </div>
 
   <script src="config.js"></script>
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

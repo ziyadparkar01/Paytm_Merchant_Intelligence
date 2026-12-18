@@ -200,7 +200,9 @@ async function handleGoogleCredentialResponse(response) {
       skipAuthHeader: true,
       retries: 1,
     });
-    clearAuthError();
+    initializeLanguageSelector();
+  document.getElementById("mdrSimForm")?.addEventListener("submit", handleMdrSimulation);
+  clearAuthError();
     saveSession(auth);
     showWorkspace(auth.user);
     await loadDashboard();
@@ -735,7 +737,7 @@ async function apiRequestOptional(path, options = {}) {
 
 async function loadCopilotJourney() {
   const msgEl = document.getElementById("copilotStatusMsg");
-  const [consentRes, statusRes, recsRes, modelRes, historyRes, scenariosRes, alertsRes] = await Promise.allSettled([
+  const [consentRes, statusRes, recsRes, modelRes, historyRes, scenariosRes, alertsRes, mixRes, oppRes, weeklyRes] = await Promise.allSettled([
     apiRequest("/consent"),
     apiRequest("/copilot/status"),
     apiRequest("/copilot/recommendations"),
@@ -743,6 +745,9 @@ async function loadCopilotJourney() {
     apiRequestOptional("/copilot/impact/history"),
     apiRequestOptional("/demo/scenarios"),
     apiRequestOptional("/copilot/alerts"),
+    apiRequestOptional("/copilot/payment-mix"),
+    apiRequestOptional("/copilot/opportunity-score"),
+    apiRequestOptional("/copilot/weekly-summary"),
   ]);
 
   const consent = consentRes.status === "fulfilled" ? consentRes.value : null;
@@ -780,6 +785,9 @@ async function loadCopilotJourney() {
     consent
   );
   renderMerchantAlerts(alertsRes.status === "fulfilled" ? alertsRes.value : []);
+  renderPaymentMixCard(mixRes.status === "fulfilled" ? mixRes.value : null);
+  renderOpportunityCard(oppRes.status === "fulfilled" ? oppRes.value : null);
+  renderWeeklyReviewCard(weeklyRes.status === "fulfilled" ? weeklyRes.value : null);
   renderCopilotStatus(consent, copilotStatus, recommendations);
   renderTransparencyPanel(modelInfo, recommendations?.[0] || null);
   renderCopilotRecommendations(recommendations, copilotStatus, consent);
@@ -2718,6 +2726,8 @@ function renderMerchantAlerts(alerts) {
 }
 
 async function handleDemoLogin() {
+  initializeLanguageSelector();
+  document.getElementById("mdrSimForm")?.addEventListener("submit", handleMdrSimulation);
   clearAuthError();
   try {
     const auth = await apiRequest("/auth/demo", { method: "POST", skipAuthHeader: true });
@@ -2807,6 +2817,8 @@ async function handleExportPdfReport() {
 }
 
 async function initializeApp() {
+  initializeLanguageSelector();
+  document.getElementById("mdrSimForm")?.addEventListener("submit", handleMdrSimulation);
   clearAuthError();
   showLoginGate();
 
@@ -2864,6 +2876,208 @@ async function initializeApp() {
       `Could not reach backend server yet (${err.message}). If Render was sleeping, wait 20s and refresh the page.`
     );
   }
+}
+
+function initializeLanguageSelector() {
+  const select = document.getElementById("languageSelect");
+  const i18n = window.PMI_I18N;
+  if (!select || !i18n) return;
+  const saved = localStorage.getItem("pmi_lang") || "en";
+  select.value = i18n.I18N_DICT[saved] ? saved : "en";
+  i18n.applyTranslations(document, select.value);
+  select.addEventListener("change", () => {
+    const chosen = i18n.I18N_DICT[select.value] ? select.value : "en";
+    localStorage.setItem("pmi_lang", chosen);
+    i18n.applyTranslations(document, chosen);
+  });
+}
+
+function fmtInrOrNa(val) {
+  if (val === null || val === undefined || val === "") return "N/A";
+  const num = Number(val);
+  return Number.isFinite(num) ? `₹${num.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "N/A";
+}
+
+function fmtBpsOrNa(val) {
+  if (val === null || val === undefined || val === "") return "N/A";
+  const num = Number(val);
+  return Number.isFinite(num) ? `${num.toFixed(2)} bps` : "N/A";
+}
+
+function renderPaymentMixCard(report) {
+  const card = document.getElementById("copilotPaymentMixCard");
+  const badge = document.getElementById("paymentMixCoverageBadge");
+  const body = document.getElementById("copilotPaymentMixBody");
+  if (!card || !body) return;
+  if (!report || !report.totalVolumeCount) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  const cov = Number(report.providerValueCoveragePct || 0);
+  if (badge) {
+    badge.textContent = `COVERAGE: ${cov.toFixed(1)}%`;
+    badge.className = `badge ${cov >= 50 ? "badge-success" : "badge-pending"}`;
+  }
+  const paytmShareTxt = report.paytmPaymentSharePct != null
+    ? `${Number(report.paytmPaymentSharePct).toFixed(1)}%`
+    : "Unavailable";
+  const methodsHtml = (report.paymentMethods || []).map((m) => `
+    <div class="mix-row">
+      <span>${escapeHtml(m.paymentMethod)} (${m.count} txns)</span>
+      <strong>${Number(m.valueSharePct).toFixed(1)}% · ${Number(m.successRatePct).toFixed(1)}% OK</strong>
+    </div>`).join("") || `<div class="muted">No method breakdown yet.</div>`;
+  const providersHtml = (report.providers || []).map((p) => `
+    <div class="mix-row">
+      <span>${escapeHtml(p.provider)} (${p.count} txns)</span>
+      <strong>${Number(p.valueShareOfAllPct).toFixed(1)}% val · ${Number(p.countShareOfAllPct).toFixed(1)}% cnt</strong>
+    </div>`).join("") || `<div class="muted">No provider breakdown yet.</div>`;
+  const alertsHtml = (report.alerts || []).length > 0
+    ? `<div class="dq-issue-list" style="margin-top:10px;">${report.alerts.map((a) => `
+        <div class="dq-issue-item sev-${escapeHtml(a.severity)}">
+          <div><strong>${escapeHtml(a.title)}</strong><div class="muted">${escapeHtml(a.evidenceSummary)}</div></div>
+          <span class="badge ${a.severity === "HIGH" ? "badge-failed" : "badge-pending"}">${escapeHtml(a.severity)}</span>
+        </div>`).join("")}</div>`
+    : "";
+
+  body.innerHTML = `
+    <div class="copilot-metrics" style="margin-bottom:10px;">
+      <div><small>Paytm Share (Classified)</small><strong>${escapeHtml(paytmShareTxt)}</strong></div>
+      <div><small>Other-Provider Share</small><strong>${report.otherProviderSharePct != null ? `${Number(report.otherProviderSharePct).toFixed(1)}%` : "N/A"}</strong></div>
+      <div><small>Unknown Provider</small><strong>${Number(report.unknownProviderSharePct || 0).toFixed(1)}%</strong></div>
+      <div><small>Avg Ticket Size</small><strong>${fmtInrOrNa(report.avgTicketInr)}</strong></div>
+    </div>
+    <div class="muted" style="margin-bottom:8px;">${escapeHtml(report.paytmShareExplanation || "")}</div>
+    <div class="mix-split-grid">
+      <div class="mix-subcard"><h4>By Payment Method</h4>${methodsHtml}</div>
+      <div class="mix-subcard"><h4>By Payment Provider</h4>${providersHtml}</div>
+    </div>
+    ${alertsHtml}`;
+}
+
+function renderOpportunityCard(opp) {
+  const card = document.getElementById("copilotOpportunityCard");
+  const badge = document.getElementById("opportunityPriorityBadge");
+  const body = document.getElementById("copilotOpportunityBody");
+  if (!card || !body) return;
+  if (!opp || !opp.opportunityClass) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  if (badge) {
+    badge.textContent = `PRIORITY: ${opp.priorityLevel || "—"}`;
+    badge.className = `badge ${opp.priorityLevel === "HIGH" ? "badge-pending" : (opp.priorityLevel === "LOW" ? "badge-success" : "badge-neutral")}`;
+  }
+  const missingHtml = (opp.missingData || []).length > 0
+    ? `<div class="muted" style="margin-top:8px;"><strong>Missing data:</strong> ${escapeHtml(opp.missingData.join("; "))}</div>`
+    : "";
+  body.innerHTML = `
+    <div class="opportunity-score-row">
+      <span class="opportunity-score-pill">Heuristic Score: ${Number(opp.score || 0)} / 100</span>
+      <span class="badge badge-info">${escapeHtml(opp.opportunityClass)}</span>
+      <span class="badge badge-neutral">Reliability: ${escapeHtml(opp.reliability || "—")}</span>
+    </div>
+    <p style="margin:6px 0;"><strong>Why:</strong> ${escapeHtml(opp.scoreReason || "")}</p>
+    <p style="margin:6px 0;"><strong>Suggested next action:</strong> ${escapeHtml(opp.suggestedNextAction || "")}</p>
+    ${missingHtml}
+    <div class="muted" style="margin-top:6px;font-size:12px;">Methodology: ${escapeHtml(opp.scoringMethodology || "DETERMINISTIC_HEURISTIC_V1")} (deterministic heuristic, not an ML probability).</div>`;
+}
+
+async function handleMdrSimulation(e) {
+  e.preventDefault();
+  const statusEl = document.getElementById("mdrSimStatus");
+  const resultEl = document.getElementById("mdrSimResult");
+  const numOrNull = (id) => {
+    const raw = document.getElementById(id)?.value;
+    return raw === "" || raw === undefined ? null : Number(raw);
+  };
+  const payload = {
+    paymentMethod: document.getElementById("mdrPaymentMethod")?.value || "UPI",
+    eligibleVolumeInr: numOrNull("mdrEligibleVolume"),
+    existingMdrBps: numOrNull("mdrExistingBps"),
+    proposedMdrBps: numOrNull("mdrProposedBps"),
+    expectedAdditionalPaytmVolumeInr: numOrNull("mdrAdditionalVolume"),
+    processingCostBps: numOrNull("mdrProcessingCostBps"),
+    merchantIncentiveInr: numOrNull("mdrIncentiveInr"),
+    gstRatePct: numOrNull("mdrGstRatePct"),
+  };
+  if (statusEl) {
+    statusEl.className = "muted status-loading";
+    statusEl.textContent = "Calculating BigDecimal MDR scenario...";
+  }
+  try {
+    const res = await apiRequest("/copilot/mdr/simulate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (statusEl) {
+      statusEl.className = "muted status-success";
+      statusEl.textContent = `Simulated (${res.paymentMethod}) · Calc v${res.calculationVersion}`;
+    }
+    if (resultEl) {
+      const disclaimers = (res.assumptionsAndDisclaimers || []).map((d) => `<li>${escapeHtml(d)}</li>`).join("");
+      resultEl.innerHTML = `
+        <div class="comparison-table-wrap">
+          <table class="comparison-table">
+            <thead><tr><th>Metric</th><th>Current</th><th>Proposed (Hypothetical)</th></tr></thead>
+            <tbody>
+              <tr><td>Merchant MDR</td><td>${fmtBpsOrNa(res.existingMdrBps)}</td><td>${fmtBpsOrNa(res.proposedMdrBps)}</td></tr>
+              <tr><td>Merchant Fee (ex-GST)</td><td>${fmtInrOrNa(res.merchantCurrentFeeInr)}</td><td>${fmtInrOrNa(res.merchantProposedFeeInr)}</td></tr>
+              <tr><td>Merchant Fee (incl. GST)</td><td>${fmtInrOrNa(res.merchantCurrentFeeWithGstInr)}</td><td>${fmtInrOrNa(res.merchantProposedFeeWithGstInr)}</td></tr>
+              <tr><td>Merchant Est. Savings</td><td>—</td><td><strong>${fmtInrOrNa(res.merchantEstimatedSavingsInr)}</strong></td></tr>
+              <tr><td>Paytm Gross Fee Revenue</td><td>${fmtInrOrNa(res.paytmGrossRevenueCurrentInr)}</td><td>${fmtInrOrNa(res.paytmGrossRevenueProposedInr)}</td></tr>
+              <tr><td>Paytm Contribution</td><td>${fmtInrOrNa(res.paytmContributionCurrentInr)}</td><td>${fmtInrOrNa(res.paytmContributionProposedInr)}</td></tr>
+              <tr><td>Break-Even Added Volume</td><td>—</td><td>${fmtInrOrNa(res.breakEvenIncrementalVolumeInr)} (${escapeHtml(res.breakEvenStatus || "—")})</td></tr>
+            </tbody>
+          </table>
+        </div>
+        ${disclaimers ? `<ul class="muted" style="margin:8px 0 0 18px;font-size:12px;">${disclaimers}</ul>` : ""}`;
+    }
+  } catch (err) {
+    if (statusEl) {
+      statusEl.className = "muted status-error";
+      statusEl.textContent = `Simulation failed: ${err.message}`;
+    }
+  }
+}
+
+function renderWeeklyReviewCard(weekly) {
+  const card = document.getElementById("copilotWeeklyCard");
+  const badge = document.getElementById("weeklyFreshnessBadge");
+  const body = document.getElementById("copilotWeeklyBody");
+  if (!card || !body) return;
+  if (!weekly || !weekly.acceptance) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  if (badge) {
+    badge.textContent = weekly.dataFreshnessLabel || "BATCH REVIEW";
+    badge.className = "badge badge-info";
+  }
+  const acc = weekly.acceptance;
+  const mix = weekly.paymentMix || {};
+  const next = weekly.recommendedNextAction || {};
+  body.innerHTML = `
+    <div class="copilot-metrics" style="margin-bottom:10px;">
+      <div><small>Observed Window</small><strong>${weekly.observedDays || 0} days (${acc.transactionCount || 0} txns)</strong></div>
+      <div><small>Success / Failure</small><strong>${Number(acc.successRatePct || 0).toFixed(1)}% / ${Number(acc.failureRatePct || 0).toFixed(1)}%</strong></div>
+      <div><small>Paytm Share</small><strong>${mix.paytmShareAvailable && mix.paytmSharePct != null ? `${Number(mix.paytmSharePct).toFixed(1)}%` : "Unavailable"}</strong></div>
+      <div><small>Approved Actions</small><strong>${weekly.approvedOrCompletedCount || 0}</strong></div>
+    </div>
+    <div class="weekly-summary-grid">
+      <div class="mix-subcard">
+        <h4>Payment Mix &amp; Failures</h4>
+        <div class="muted">${escapeHtml(mix.summaryNote || "")}</div>
+        <div class="muted" style="margin-top:6px;">${escapeHtml(weekly.failuresAndSettlements?.summaryNote || "")}</div>
+      </div>
+      <div class="mix-subcard">
+        <h4>Recommended Next Action</h4>
+        <div><strong>${escapeHtml(next.title || "No pending action")}</strong></div>
+        <div class="muted" style="margin-top:4px;">${escapeHtml(next.rationale || "")}</div>
+      </div>
+    </div>`;
 }
 
 initializeApp();

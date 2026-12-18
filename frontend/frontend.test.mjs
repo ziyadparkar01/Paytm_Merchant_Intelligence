@@ -488,3 +488,89 @@ test("renders Phase 4 demo scenario selector, alerts card, and synthetic mode ba
   ]);
   assert.match(elements.get("copilotAlertsBody").innerHTML, /Transaction failure rate requires review/);
 });
+
+test("renders Phase 5 payment mix, opportunity score, weekly summary, MDR simulator, and i18n", async () => {
+  const i18nJs = fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8");
+  const { sandbox, elements } = makeDomHarness(async (url) => {
+    const body = String(url).includes("/copilot/mdr/simulate")
+      ? {
+          paymentMethod: "UPI",
+          existingMdrBps: 40,
+          proposedMdrBps: 25,
+          merchantCurrentFeeInr: 1000,
+          merchantProposedFeeInr: 625,
+          merchantCurrentFeeWithGstInr: null,
+          merchantProposedFeeWithGstInr: null,
+          merchantEstimatedSavingsInr: 375,
+          paytmGrossRevenueCurrentInr: 1000,
+          paytmGrossRevenueProposedInr: 625,
+          paytmContributionCurrentInr: null,
+          paytmContributionProposedInr: null,
+          breakEvenIncrementalVolumeInr: null,
+          breakEvenStatus: "UNAVAILABLE_MISSING_COST",
+          assumptionsAndDisclaimers: ["Hypothetical simulation only; GST not assumed."],
+          calculationVersion: "5.0.0",
+        }
+      : {};
+    return {
+      ok: true,
+      status: 200,
+      json: async () => body,
+      text: async () => JSON.stringify(body),
+    };
+  });
+
+  vm.runInContext(i18nJs, sandbox);
+  const i18n = sandbox.window.PMI_I18N;
+  assert.ok(i18n.I18N_DICT.en && i18n.I18N_DICT.hi && i18n.I18N_DICT.kn);
+  assert.match(i18n.getTranslation("hi", "payment_mix_heading"), /पेमेंट मिक्स/);
+  assert.match(i18n.getTranslation("kn", "weekly_heading"), /ವಾರದ/);
+
+  sandbox.renderPaymentMixCard({
+    totalVolumeCount: 40,
+    providerValueCoveragePct: 80.0,
+    paytmPaymentSharePct: 62.5,
+    otherProviderSharePct: 37.5,
+    unknownProviderSharePct: 20.0,
+    avgTicketInr: 1250,
+    paytmShareExplanation: "Computed over 80.0% classified value.",
+    paymentMethods: [{ paymentMethod: "UPI", count: 32, valueSharePct: 80, successRatePct: 95 }],
+    providers: [{ provider: "PAYTM", count: 20, valueShareOfAllPct: 50, countShareOfAllPct: 50 }],
+    alerts: [],
+  });
+  assert.equal(elements.get("copilotPaymentMixCard").classList.contains("hidden"), false);
+  assert.match(elements.get("copilotPaymentMixBody").innerHTML, /62\.5%/);
+
+  sandbox.renderOpportunityCard({
+    opportunityClass: "LOW_PAYTM_SHARE_OPPORTUNITY",
+    priorityLevel: "HIGH",
+    score: 78,
+    scoringMethodology: "DETERMINISTIC_HEURISTIC_V1",
+    scoreReason: "High UPI volume with 37.5% other-provider share.",
+    missingData: ["Merchant location tier not supplied"],
+    suggestedNextAction: "Review MDR scenario and settlement SLA.",
+    reliability: "MEDIUM",
+  });
+  assert.equal(elements.get("copilotOpportunityCard").classList.contains("hidden"), false);
+  assert.match(elements.get("copilotOpportunityBody").innerHTML, /78 \/ 100/);
+
+  sandbox.renderWeeklyReviewCard({
+    observedDays: 7,
+    dataFreshnessLabel: "Batch upload through 2026-11-20",
+    approvedOrCompletedCount: 1,
+    acceptance: { transactionCount: 40, successRatePct: 95, failureRatePct: 5 },
+    paymentMix: { paytmShareAvailable: true, paytmSharePct: 62.5, summaryNote: "UPI led at 80%." },
+    failuresAndSettlements: { summaryNote: "2 failures observed." },
+    recommendedNextAction: { title: "Enable Paytm QR Fallback", rationale: "Reduce high-ticket failures." },
+  });
+  assert.equal(elements.get("copilotWeeklyCard").classList.contains("hidden"), false);
+  assert.match(elements.get("copilotWeeklyBody").innerHTML, /Enable Paytm QR Fallback/);
+
+  elements.get("mdrPaymentMethod").value = "UPI";
+  elements.get("mdrEligibleVolume").value = "250000";
+  elements.get("mdrExistingBps").value = "40";
+  elements.get("mdrProposedBps").value = "25";
+  await sandbox.handleMdrSimulation({ preventDefault() {} });
+  assert.match(elements.get("mdrSimResult").innerHTML, /1,000\.00/);
+  assert.match(elements.get("mdrSimResult").innerHTML, /N\/A/);
+});
