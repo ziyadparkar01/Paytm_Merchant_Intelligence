@@ -2,10 +2,10 @@ const API_BASE = window.APP_CONFIG?.API_BASE_URL || "http://localhost:8080/api";
 const SESSION_STORAGE_KEY = "pmi_session";
 
 const MIX_COLORS = {
-  UPI: "#00baf2",
-  CARD: "#1769aa",
-  WALLET: "#16845b",
-  NETBANKING: "#64748b",
+  UPI: "#172D50",
+  CARD: "#356A9A",
+  WALLET: "#16845B",
+  NETBANKING: "#687386",
 };
 
 const state = {
@@ -350,11 +350,11 @@ function renderSalesChart(periodMetrics) {
         {
           label: "Successful Volume",
           data: periodMetrics.map((point) => Number(point.totalAmount)),
-          borderColor: "#1769aa",
+          borderColor: "#172D50",
           backgroundColor:
             state.granularity === "daily"
-              ? "rgba(23, 105, 170, 0.12)"
-              : "rgba(23, 105, 170, 0.85)",
+              ? "rgba(23, 45, 80, 0.10)"
+              : "rgba(23, 45, 80, 0.85)",
           borderRadius: 6,
           fill: state.granularity === "daily",
           tension: 0.3,
@@ -376,7 +376,15 @@ function renderSalesChart(periodMetrics) {
         },
       },
       scales: {
-        y: { beginAtZero: true },
+        x: {
+          grid: { display: false },
+          ticks: { color: "#687386" },
+        },
+        y: {
+          beginAtZero: true,
+          grid: { color: "#E5E8ED" },
+          ticks: { color: "#687386" },
+        },
       },
     },
   });
@@ -391,7 +399,7 @@ function renderPaymentMixChart(methodTotals) {
   const totalAmount = entries.reduce((sum, [, val]) => sum + Number(val || 0), 0);
   const labels = entries.map(([method]) => method);
   const values = entries.map(([, val]) => Number(val));
-  const colors = labels.map((label) => MIX_COLORS[label] || "#94a3b8");
+  const colors = labels.map((label) => MIX_COLORS[label] || "#687386");
 
   mixChart = new Chart(document.getElementById("mixChart"), {
     type: "doughnut",
@@ -420,7 +428,7 @@ function renderPaymentMixChart(methodTotals) {
   legendEl.innerHTML = entries
     .map(([method, value]) => {
       const share = totalAmount > 0 ? ((Number(value) / totalAmount) * 100).toFixed(1) : "0.0";
-      const color = MIX_COLORS[method] || "#94a3b8";
+      const color = MIX_COLORS[method] || "#687386";
       return `
         <div class="mix-row">
           <span class="mix-label">
@@ -916,7 +924,7 @@ function renderDataQualityPanel(copilotStatus, latestRec) {
           </div>
           <span class="badge ${iss.severity === "HIGH" ? "badge-failed" : (iss.severity === "MEDIUM" ? "badge-pending" : "badge-neutral")}">${escapeHtml(iss.severity)}</span>
         </div>`).join("")}</div>`
-    : `<div class="dq-issue-item" style="border-left-color:#16a34a;background:#f0fdf4;">
+    : `<div class="dq-issue-item" style="border-left-color:#16845B;background:#ECF7F2;">
         <div><strong>No ledger quality defects detected</strong> &mdash; timestamps, amounts, settlement info, and volume span look complete.</div>
         <span class="badge badge-success">GOOD</span>
       </div>`;
@@ -953,7 +961,7 @@ function renderTransparencyPanel(modelInfo, latestRec) {
 
   if (!ready || !manifest) {
     body.innerHTML = `
-      <div class="copilot-placeholder" style="border-color:#fca5a5;color:#991b1b;background:#fef2f2;">
+      <div class="copilot-placeholder" style="border-color:#F2C9C9;color:#C34444;background:#FDF0F0;">
         <strong>Central Java ML Artifact Unavailable (${escapeHtml(modelInfo.status)})</strong><br>
         ${escapeHtml(modelInfo.error || "Missing or corrupt Tribuo bundle.")} Core opportunity detection fails explicitly with HTTP 503.
       </div>`;
@@ -1520,7 +1528,7 @@ function renderCopilotRecommendations(recommendations, status, consent) {
     document.getElementById("copilotOutcomeCard")?.classList.add("hidden");
     document.getElementById("copilotImpactCard")?.classList.add("hidden");
     const offlineBanner = !status?.aiCoreConfigured
-      ? `<div class="copilot-placeholder" style="border-color:#fca5a5;color:#991b1b;background:#fef2f2;">
+      ? `<div class="copilot-placeholder" style="border-color:#F2C9C9;color:#C34444;background:#FDF0F0;">
           <strong>Central Java ML Models Unavailable (${escapeHtml(status?.modelStatus || "OFFLINE")})</strong><br>
           ${escapeHtml(status?.modelError || "Serialized Tribuo model bundle is missing or corrupt.")} AI inference fails explicitly with HTTP 503 and refuses hardcoded fallback rules.
         </div>`
@@ -1564,7 +1572,7 @@ function renderDecisionAuditCard(recommendations, rec, outcomeCard, outcomeBody,
 
   const actualImpactHtml = rec.actualMeasuredImpactInr !== null && rec.actualMeasuredImpactInr !== undefined
     ? `<strong>${formatCurrency(rec.actualMeasuredImpactInr)}</strong><small>Measured on post-approval successful transactions</small>`
-    : `<strong style="color:#64748b;font-size:15px;">Pending post-approval batch</strong><small>Upload a newer CSV after approval to measure real impact.</small>`;
+    : `<strong style="color:#687386;font-size:15px;">Pending post-approval batch</strong><small>Upload a newer CSV after approval to measure real impact.</small>`;
 
   const transitions = (rec.transitionHistory && rec.transitionHistory.length)
     ? `<ul class="timeline-list">${rec.transitionHistory.map((tr) => `
@@ -1604,7 +1612,7 @@ function renderDecisionAuditCard(recommendations, rec, outcomeCard, outcomeBody,
         ${actualImpactHtml}
       </div>
     </div>
-    <div class="copilot-explain-box" style="margin-top:12px;margin-bottom:0;border-left-color:${rec.status === "REJECTED" ? "#dc2626" : "#16a34a"};">
+    <div class="copilot-explain-box" style="margin-top:12px;margin-bottom:0;border-left-color:${rec.status === "REJECTED" ? "#C34444" : "#16845B"};">
       <h4>#${rec.id} &middot; ${escapeHtml(actionDisplayName(rec.recommendedAction))} &mdash; ${escapeHtml(rec.status)}</h4>
       ${rec.executionOutcome ? `<p style="margin-bottom:6px;">${escapeHtml(rec.executionOutcome)}</p>` : ""}
       <small class="muted">Model: ${escapeHtml(rec.modelUsed)} &middot; Last updated by: ${escapeHtml(rec.lastActionBy || rec.merchantId)}</small>
@@ -1800,7 +1808,7 @@ function renderImpactComparability(comparability) {
     ? `<div><strong>Warnings:</strong>${renderEvidenceList(comparability.warnings, "")}</div>`
     : "";
   const blockingHtml = Array.isArray(comparability.blockingReasons) && comparability.blockingReasons.length
-    ? `<div style="color:#991b1b;"><strong>Blocking Reasons:</strong>${renderEvidenceList(comparability.blockingReasons, "")}</div>`
+    ? `<div style="color:#C34444;"><strong>Blocking Reasons:</strong>${renderEvidenceList(comparability.blockingReasons, "")}</div>`
     : "";
   const passedHtml = Array.isArray(comparability.checksPassed) && comparability.checksPassed.length
     ? `<div><strong>Checks Passed:</strong>${renderEvidenceList(comparability.checksPassed, "")}</div>`
