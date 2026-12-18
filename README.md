@@ -1,66 +1,165 @@
-# Paytm Merchant Growth Copilot
+# Paytm Merchant Intelligence
 
-Java-native Machine Learning & DPDP-compliant Merchant Growth Copilot (`Payments — Win acceptance and engagement`). Analyzes uploaded merchant CSV/PDF transaction ledgers using **16 PII-free behavioral features** and an ensemble of **Oracle Tribuo 4.3.2** models trained in Java, separates **observed facts** from **possible explanations**, enforces **RBI/NPCI zero-surcharge & non-splitting guardrails**, and requires explicit **human-in-the-loop approval**.
+Paytm Merchant Intelligence is a prototype for the **“Win the Merchant's Payment Mix”** challenge. A merchant imports transactions, explores payment and settlement patterns, receives a model-assisted recommendation, chooses whether to approve it, and can compare a later ledger with the original period. The included data is synthetic. There is no Paytm production integration.
 
-> **Zero external LLM dependency for core intelligence:** Opportunity classification, clustering, anomaly detection, and 30-day trend forecasting run 100% on the serialized Java ML bundle (`merchant-copilot-models-v1.0.0.bin`). If the model bundle is missing or corrupt, analysis halts with HTTP `503 Service Unavailable` and zero hardcoded fallback rules.
+## The problem and the idea
 
----
+Many small businesses accept payments through several methods and providers. Transaction totals alone do not show where a checkout fails, which provider handles a payment, whether settlement is delayed, or whether high-value customers might leave the digital checkout. A merchant may have to inspect separate ledgers to answer those questions. Paytm also needs a way to identify opportunities to retain or grow its share of a merchant's payment volume.
 
-## Architecture & ML Engine
+This project turns an uploaded ledger into a **merchant-level next best action**. It connects evidence from transactions to an ML-assisted opportunity, a proposed Paytm product fit, an optional MDR cost scenario, a merchant decision, and a later measured outcome. The merchant sees why an action was suggested and remains in control of approval.
 
-1. **DPDP Consent (`GET / POST / DELETE /api/consent`):** Explicit opt-in before CSV/PDF upload or ML inference, plus 1-click consent revocation and full workspace erasure.
-2. **CSV / PDF Statement Ingestion (`POST /api/transactions/import`):** Validates file size (`<= 10 MB`), format, and columns (`<= 2,000` rows per upload), reports per-row validation errors (`rejectedCount`, `rowErrors`, `normalizedSource`), and deduplicates within each user's isolated workspace.
-3. **16-Feature PII-Free Vectorizer (`MerchantFeatureExtractor`):** Computes numerical metrics (`total_volume_inr`, `monthly_digital_volume_inr`, `upi_volume_inr`, `upi_count_share`, `upi_value_share`, `card_other_share`, `avg_ticket_inr`, `median_ticket_inr`, `high_ticket_over_2k_count`, `high_ticket_over_2k_share`, `failed_share`, `cancelled_abandoned_share`, `recent_growth_rate`, `avg_settlement_delay_hours`, `pending_settlement_inr`, `repeat_customer_frequency` via per-call salted SHA-256). No raw customer names, phones, emails, or VPAs enter ML models or responses.
-4. **Java ML Models (`Oracle Tribuo 4.3.2`, `MerchantModelTrainer`):**
-   - **Merchant Segmentation:** `KMeansTrainer` (`K = 4`, Euclidean, K-Means++ initialization) -> Test Silhouette `0.2847`
-   - **Anomaly Detection:** `LibSVMAnomalyTrainer` (One-Class SVM, RBF kernel trained strictly on expected profiles) -> Test F1 `0.8602` (`Precision 0.8333`, `Recall 0.8889`, `FPR 0.1569`)
-   - **Opportunity Classification:** `LinearSGDTrainer` (`LogMulticlass` + `AdaGrad`) -> Test Accuracy `0.9792`, Macro-F1 `0.9791`
-   - **30-Day Trend Forecast:** `LinearSGDTrainer` (`SquaredLoss` + `AdaGrad`) -> Test RMSE `₹8,667.29`, MAE `₹6,859.57`, R² `0.9604` (reported with ±80% uncertainty band)
-   - *Dataset Disclaimer:* Trained and evaluated on an 80/20 held-out split (`384` train / `96` test) of `SYNTHETIC_GENERATOR_V1` (`backend/src/main/resources/ml/synthetic_merchant_training.csv`, `480` total synthetic anonymized merchant feature rows). Not evaluated on live Paytm production data.
-5. **Human-in-the-Loop & Compliance (`ComplianceGuardrail`, `CopilotController`):** Programmatically blocks surcharge or bill-splitting text; separates *Observed Facts* vs *Possible Explanations*, and separates *Projected Impact (model estimate)* vs *Actual Measured Impact* across `PENDING_APPROVAL` → `APPROVED` → `ACTIVATED` → `COMPLETED` / `REJECTED`.
+The app can model hypothetical MDR changes and payments above ₹2,000. These are **scenario assumptions**, not a statement that a new UPI MDR policy is currently in force. No customer surcharge or bill-splitting action is part of the proposed workflow.
 
----
+## What makes this prototype distinctive
 
-## Synthetic Demo Datasets
+- **A complete decision loop.** It goes beyond charts to connect analysis, recommendation, explicit approval, and a later before/after comparison.
+- **Three separate payment dimensions.** Method (such as UPI or card), provider (Paytm or another identified provider), and flow (such as QR, POS, payment link, or gateway checkout) are analyzed independently. Unknown providers stay unknown.
+- **Visible reasoning and limits.** The copilot shows supporting evidence, data quality, model reliability, and a decision trace. It can withhold share conclusions or a strong recommendation when the data is insufficient.
+- **Local core ML.** Four serialized Tribuo models run in the Java backend. The core analysis does not require an external chat model, and missing model artifacts cause a clear failure.
+- **Commercial and outcome views.** A loadable MDR rate card supports scenario calculations. Later transaction data supports a measured comparison, with the distinction between projected and observed impact kept visible.
+- **Merchant control.** Consent gates analysis, recommendations wait for approval, and the workspace supports consent withdrawal and data erasure.
 
-Regenerate clearly labeled synthetic merchant CSVs under `demo-data/`:
-```bash
-python3 scripts/generate_merchant_demo_csvs.py
+These are capabilities of this prototype. The documents in `docs/` discuss possible differentiation from Paytm's existing products, but their descriptions of Paytm production features need independent verification.
+
+## Repository map
+
+| Path | What it contains |
+| --- | --- |
+| `frontend/` | Responsive HTML, CSS, JavaScript, Chart.js, and English, Hindi, and Kannada translations. |
+| `backend/src/main/java/com/example/merchantintelligence/controller/` | Spring Boot REST endpoints. |
+| `backend/src/main/java/com/example/merchantintelligence/service/` | Imports, analytics, reconciliation, recommendations, compliance, and reports. |
+| `backend/src/main/java/com/example/merchantintelligence/ml/` | Feature extraction, model training and loading, inference, and reliability checks. |
+| `backend/src/main/resources/ml/` | Version 2.1.0 serialized model, manifest, and synthetic training data. |
+| `database/` | Reference schema and migration SQL. |
+| `demo-data/` | Synthetic merchant ledgers, paired before/after ledgers, and an illustrative MDR rate card. |
+| `docs/` | Hackathon case study, idea summary, and differentiation notes. |
+
+## What the app does
+
+1. **Authentication and consent.** Google sign-in or a configurable synthetic demo login creates a session. The consent API records permission before data processing and supports withdrawal and workspace erasure.
+2. **Transaction import.** Upload CSV or PDF to `POST /api/transactions/import`. The import service validates records and reports rejected rows. Records are scoped to the signed-in workspace.
+3. **Merchant analytics.** Overview, transactions, analytics, reconciliation, payment mix, and weekly review use backend data. Payment method, payment provider, and payment flow are separate dimensions. Low provider attribution coverage prevents a strong Paytm-share claim.
+4. **AI Copilot.** `POST /api/copilot/analyze` runs Java-native ML inference and compliance checks. `GET /api/copilot/growth-decision` provides a decision trace and product-fit assessment. The UI separates observed facts, possible explanations, and projected effects.
+5. **Merchant decision.** A recommendation can be approved, rejected, activated, or completed. Activation records the prototype workflow. It does not provision a Paytm product.
+6. **Impact comparison.** A later ledger can be uploaded against an approval baseline. Changes are observational and are not proof of causation.
+
+The sidebar also contains Transaction Chat, Growth Desk, and Explore Demo Datasets. Growth Desk checks access on the server. The MDR simulator uses supplied assumptions and can import a reviewed rate card. The PDF report is generated locally with PDFBox.
+
+### Feature guide
+
+| Feature | What a user gets | Main code |
+| --- | --- | --- |
+| AI Copilot | Merchant health summary, data-quality checks, ML opportunity, evidence, possible explanations, action card, and decision history. | `CopilotService`, `MerchantGrowthDecisionEngine`, `CopilotController` |
+| Overview and Analytics | Collection totals, success/failure patterns, time trends, channel breakdown, and smart summaries. | `AnalyticsService`, `ApiController` |
+| Transactions and Reconciliation | Searchable ledger, settlement summaries, and discrepancy information. | `ApiController`, `ReconciliationService` |
+| Payment Mix | Method, provider, and flow breakdown with attribution coverage and Paytm share when supportable. | `PaymentMixAnalyticsService`, `PaymentMixController` |
+| Transaction Chat | Questions about the merchant's payment data answered using backend-derived numbers. Optional external language synthesis is separately gated. | `AssistantService`, `OpenAiCompatibleLlmClient` |
+| MDR Simulator | Scenario calculations using entered assumptions or an imported and approved rate card. The figures are illustrative unless verified commercial data is supplied. | `MdrScenarioSimulatorService`, `MdrRateCardImportService` |
+| Impact Measurement | Baseline and later-ledger comparison, including data comparability and observed Paytm-share change. | `ImpactWorkflowService`, `MerchantImpactMeasurementService` |
+| Growth Desk | Merchant prioritization and engagement tracking, subject to server-side role restrictions. | `PaytmGrowthDeskService`, `PaytmGrowthDeskController` |
+| Export | A locally generated action and impact PDF. | `MerchantReportService` |
+| Demo Gallery | Synthetic scenarios that can be loaded into a demo workspace. | `SyntheticDemoScenarioService`, `DemoScenarioController` |
+
+### How information moves through the system
+
+```text
+Merchant signs in
+    → grants consent
+    → uploads CSV/PDF or loads a synthetic scenario
+    → import validates and stores transactions in the merchant workspace
+    → analytics calculate observed totals, failures, settlement, and payment mix
+    → feature extractor creates 16 aggregate inputs
+    → Tribuo models predict segment, anomaly, opportunity, and volume trend
+    → reliability and compliance checks shape the recommendation
+    → merchant reviews evidence and approves or rejects
+    → optional later ledger measures observed change
+    → PDF report summarizes the decision and available outcome
 ```
-- `demo-data/paytm_electronics_at_risk.csv` — 48 synthetic rows, high-ticket electronics profile (`HIGH_TICKET_RETENTION` / `UPI_EMI`, >₹1L/mo UPI, elevated >₹2k failures/cancellations).
-- `demo-data/paytm_kirana_exempt.csv` — 144 synthetic rows, low-ticket neighborhood kirana profile (`STABLE_HEALTHY_ACCEPTANCE` / `NO_ACTION_EXEMPT`, <₹1L/mo UPI).
 
----
+The frontend calls REST endpoints in the Spring Boot backend. Spring Data JPA stores merchants, transactions, consent, and recommendation state in MySQL. The test suite uses H2. The frontend does not query the database or contain server secrets.
 
-## Retrain ML Models (Optional — Bundle Included)
+## ML engine
+
+`MerchantFeatureExtractor` derives 16 aggregate transaction features. `TribuoMlModelRegistry` loads `merchant-copilot-models-v2.1.0.bin`. The Tribuo bundle contains K-means merchant segmentation, one-class SVM anomaly detection, logistic SGD opportunity classification, and linear SGD 30-day volume forecasting. `PredictionReliability` can withhold a strong conclusion for insufficient or unsupported input. A missing or corrupt model bundle causes model-dependent analysis to return HTTP 503.
+
+The models were trained and evaluated on **synthetic merchants**. The evaluation methodology and actual measured numbers are in `backend/src/main/resources/ml/model-manifest-v2.1.0.json`. Those metrics do not demonstrate performance on real Paytm merchants. Transaction Chat obtains financial figures from backend calculations. External OpenAI-compatible LLM synthesis is optional and disabled by default unless `app.llm.privacy-design-authorized` is enabled server-side.
+
+## Run locally
+
+Install Java 17, Maven, Docker Compose, and Python 3. Node.js is needed for frontend tests.
+
+From the repository root, start MySQL:
 
 ```bash
-cd backend && mvn -q compile && mvn -q org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
-  -Dexec.mainClass=com.example.merchantintelligence.ml.MerchantModelTrainer \
-  -Dexec.args="src/main/resources/ml"
+docker compose up -d mysql
 ```
 
----
+Start the backend in a new terminal. These example secrets and database defaults are for local development only:
 
-## Run Locally & Verify
-
-### 1. Run Backend (No `LLM_API_KEY` Required)
 ```bash
-export AUTH_JWT_SECRET=change-this-32-byte-jwt-signing-secret
-export APP_GATEWAY_ENCRYPTION_KEY=change-this-32-byte-gateway-aes-key
+export AUTH_JWT_SECRET='replace-this-with-a-long-local-signing-secret'
+export APP_GATEWAY_ENCRYPTION_KEY='replace-this-with-a-long-local-encryption-key'
 export DEMO_LOGIN_ENABLED=true
-cd backend && mvn spring-boot:run
+cd backend
+mvn spring-boot:run
 ```
 
-### 2. Run Frontend
-```bash
-cd frontend && python3 -m http.server 5500
-```
-Open `http://localhost:5500`.
+Start the frontend in another terminal:
 
-### 3. Run Automated Tests & Checks
 ```bash
-node --check frontend/config.js && node --check frontend/app.js
-cd backend && mvn test
+cd frontend
+python3 -m http.server 5500
 ```
-All `41` JUnit & Spring Boot MockMvc tests run against an isolated H2 database (`test` profile).
+
+Open `http://localhost:5500`. The local frontend calls `http://localhost:8080/api`. Check `http://localhost:8080/api/health` if it cannot connect. `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` override the local MySQL defaults. `.env.example` documents further settings. Spring Boot does not read that file automatically, so export values or configure them in your IDE. Keep secrets out of the frontend and Git.
+
+## Try a synthetic scenario
+
+Use demo login if Google sign-in is not configured, grant consent, and upload `demo-data/merchants/high_ticket_failure.csv`. Run **Analyze Business & Recommend** in AI Copilot, inspect the evidence, and approve or reject the recommendation. The `demo-data/interventions/` directory contains paired ledgers for impact comparison. **Load into Workspace** in the gallery calls the backend demo API. Its relative **Download CSV** links require serving the repository root and may fail on a frontend-only Vercel deployment.
+
+## Selected API routes
+
+| Area | Routes |
+| --- | --- |
+| Health and auth | `GET /api/health`, `GET /api/auth/config`, `POST /api/auth/google`, `POST /api/auth/demo` |
+| Consent | `GET`, `POST`, `DELETE /api/consent` |
+| Data and analytics | `POST /api/transactions/import`, `GET /api/transactions`, `GET /api/dashboard`, `GET /api/reconciliation` |
+| Copilot | `POST /api/copilot/analyze`, `GET /api/copilot/model-info`, `GET /api/copilot/growth-decision` |
+| Recommendation | `POST /api/copilot/recommendations/{id}/approve`, `/activate`, `/reject`, `/complete` |
+| Impact and report | `POST /api/copilot/recommendations/{id}/impact/upload`, `GET /api/copilot/recommendations/{id}/impact`, `GET /api/copilot/report/export` |
+| Payment mix and MDR | `GET /api/copilot/payment-mix`, `POST /api/copilot/mdr/simulate`, `POST /api/copilot/mdr/rate-cards/import` |
+| Growth Desk | `GET /api/growth-desk/merchants`, `POST /api/growth-desk/engagements` |
+
+Most routes require a bearer token. Data-processing routes also require consent. Refer to the controller classes for exact request and response fields.
+
+## Tests and training
+
+```bash
+cd backend
+mvn test
+```
+
+```bash
+node --check frontend/config.js
+node --check frontend/i18n.js
+node --check frontend/app.js
+node --test frontend/frontend.test.mjs
+```
+
+Backend tests use H2. To retrain the included model, run:
+
+```bash
+cd backend
+mvn compile
+mvn org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
+  -Dexec.mainClass=com.example.merchantintelligence.ml.MerchantModelTrainer \
+  -Dexec.args=src/main/resources/ml
+```
+
+Retraining changes the serialized artifact. Review the new manifest and evaluation output before committing it.
+
+## Deployment and limitations
+
+`render.yaml` defines the backend Docker service and health probe. `frontend/vercel.json` configures frontend headers. Set database credentials, authentication secret, encryption key, and allowed frontend origin on the host. `frontend/config.js` currently contains the deployed API URL and a public Google OAuth client ID. Update the API URL for another backend.
+
+The project has no live Paytm or NPCI integration. MDR rates and projected impacts are illustrative. The ML evaluation uses synthetic data. A successful health check confirms that the server responds, but does not verify authenticated features or database-backed workflows.
