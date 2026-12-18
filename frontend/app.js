@@ -2,10 +2,10 @@ const API_BASE = window.APP_CONFIG?.API_BASE_URL || "http://localhost:8080/api";
 const SESSION_STORAGE_KEY = "pmi_session";
 
 const MIX_COLORS = {
-  UPI: "#172D50",
-  CARD: "#356A9A",
-  WALLET: "#16845B",
-  NETBANKING: "#687386",
+  UPI: "#087fa5",
+  CARD: "#173a63",
+  WALLET: "#25a77e",
+  NETBANKING: "#8296aa",
 };
 
 const state = {
@@ -357,11 +357,11 @@ function renderSalesChart(periodMetrics) {
         {
           label: "Successful Volume",
           data: periodMetrics.map((point) => Number(point.totalAmount)),
-          borderColor: "#172D50",
+          borderColor: "#087fa5",
           backgroundColor:
             state.granularity === "daily"
-              ? "rgba(23, 45, 80, 0.10)"
-              : "rgba(23, 45, 80, 0.85)",
+              ? "rgba(8, 127, 165, 0.10)"
+              : "rgba(8, 127, 165, 0.85)",
           borderRadius: 6,
           fill: state.granularity === "daily",
           tension: 0.3,
@@ -385,12 +385,12 @@ function renderSalesChart(periodMetrics) {
       scales: {
         x: {
           grid: { display: false },
-          ticks: { color: "#687386" },
+          ticks: { color: "#687c8f" },
         },
         y: {
           beginAtZero: true,
-          grid: { color: "#E5E8ED" },
-          ticks: { color: "#687386" },
+          grid: { color: "#e9eef2" },
+          ticks: { color: "#687c8f" },
         },
       },
     },
@@ -406,7 +406,7 @@ function renderPaymentMixChart(methodTotals) {
   const totalAmount = entries.reduce((sum, [, val]) => sum + Number(val || 0), 0);
   const labels = entries.map(([method]) => method);
   const values = entries.map(([, val]) => Number(val));
-  const colors = labels.map((label) => MIX_COLORS[label] || "#687386");
+  const colors = labels.map((label) => MIX_COLORS[label] || "#8296aa");
 
   mixChart = new Chart(document.getElementById("mixChart"), {
     type: "doughnut",

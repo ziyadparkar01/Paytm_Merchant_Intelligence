@@ -8,6 +8,19 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 const indexHtml = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const appJs = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
+const workspaceCss = fs.readFileSync(path.join(ROOT, "workspace.css"), "utf8");
+
+test("workspace layout keeps every view reachable and has responsive navigation", () => {
+  assert.match(indexHtml, /href="workspace\.css"/);
+  for (const section of ["MERCHANT WORKSPACE", "AI COPILOT", "MORE TOOLS"]) {
+    assert.ok(indexHtml.includes(section));
+  }
+  for (const view of [...indexHtml.matchAll(/data-view="([^"]+)"/g)].map((match) => match[1])) {
+    assert.match(indexHtml, new RegExp(`data-view-target="${view}"`));
+  }
+  assert.match(workspaceCss, /@media \(max-width: 900px\)/);
+  assert.match(workspaceCss, /#journeyStepper \{ grid-template-columns: 1fr; \}/);
+});
 
 test("panel demo sample is downloadable and wired to the importer", () => {
   assert.match(indexHtml, /id="loadPanelDemoBtn"/);
