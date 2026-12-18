@@ -18,6 +18,8 @@ import com.example.merchantintelligence.security.JwtSessionService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,6 +63,50 @@ class ImpactWorkflowAndControllerTest {
           .andExpect(status().isOk());
     }
     return auth;
+  }
+
+  @Test
+  @org.springframework.transaction.annotation.Transactional
+  void panelFollowUpMeasuresOnlyTheNewBatchAfterDecemberActivation() throws Exception {
+    String owner = "panel-follow-up";
+    String auth = createAuthedUser(owner, "panel@example.invalid", "USER_panel_followup", true);
+    Path files = Path.of("../output/downloads");
+    var before = new MockMultipartFile("file", "before.csv", "text/csv",
+        Files.readAllBytes(files.resolve("Paytm_Merchant_Intelligence_Panel_Demo.csv")));
+    mockMvc.perform(multipart("/api/transactions/import").file(before).header("Authorization", auth))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.insertedCount").value(72));
+    var result = mockMvc.perform(post("/api/copilot/analyze").header("Authorization", auth))
+        .andExpect(status().isOk()).andReturn();
+    long id = objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asLong();
+    String base = "/api/copilot/recommendations/" + id;
+    for (String step : new String[]{"/approve", "/activate", "/complete"}) {
+      mockMvc.perform(post(base + step).header("Authorization", auth)).andExpect(status().isOk());
+    }
+    // Reproduce the reported activation independently of the machine running this test.
+    var intervention = interventionRepository.findByRecommendationIdAndOwnerSub(id, owner).orElseThrow();
+    intervention.markActivated(LocalDateTime.parse("2026-12-18T20:52:13.973615"), "Simulation");
+    intervention.markCompleted(LocalDateTime.parse("2026-12-18T20:52:18"), "Completed");
+    interventionRepository.save(intervention);
+    var historical = new MockMultipartFile("file", "historical.csv", "text/csv",
+        Files.readAllBytes(Path.of("../demo-data/interventions/improvement_after.csv")));
+    mockMvc.perform(multipart(base + "/impact/upload").file(historical).header("Authorization", auth))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.insertedCount").value(30));
+    mockMvc.perform(post(base + "/impact/measure").header("Authorization", auth))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.comparability.status").value("INVALID_COMPARISON"))
+        .andExpect(jsonPath("$.metrics").isEmpty());
+
+    var after = new MockMultipartFile("file", "after.csv", "text/csv",
+        Files.readAllBytes(files.resolve("Paytm_Merchant_Intelligence_Post_Intervention_Demo.csv")));
+    var upload = mockMvc.perform(multipart(base + "/impact/upload").file(after).header("Authorization", auth))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.insertedCount").value(72))
+        .andExpect(jsonPath("$.rejectedCount").value(0)).andReturn();
+    String batch = objectMapper.readTree(upload.getResponse().getContentAsString()).get("batchId").asText();
+    mockMvc.perform(post(base + "/impact/measure").param("batchId", batch).header("Authorization", auth))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.comparability.status").value("VALID"))
+        .andExpect(jsonPath("$.baseline.transactionCount").value(72))
+        .andExpect(jsonPath("$.intervention.postBatchId").value(batch))
+        .andExpect(jsonPath("$.interpretation.overallHeadline").value(org.hamcrest.Matchers.startsWith("Synthetic simulation")))
+        .andExpect(jsonPath("$.metrics").isNotEmpty());
   }
 
   @Test

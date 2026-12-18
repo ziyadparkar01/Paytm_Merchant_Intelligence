@@ -515,6 +515,15 @@ test("renders Phase 3 Impact Measurement baseline, comparison (with N/A), interp
 
   sandbox.renderImpactMeasurementCard(rec, baseline, impact, [impact]);
 
+  assert.match(elements.get("impactStatusBadge").className, /badge-success/);
+  assert.match(sandbox.comparisonMessage(impact.comparability), /measurement complete/);
+  assert.match(sandbox.comparisonMessage({ status: "LIMITED_COMPARABILITY" }), /available with limitations/);
+  assert.match(sandbox.comparisonMessage({ status: "INVALID_COMPARISON", blockingReasons: ["Before activation"] }), /withheld.*Before activation/);
+  sandbox.renderImpactUploadSection({ ...rec, status: "APPROVED" }, null);
+  assert.equal(elements.get("uploadPostCsvBtn").disabled, true);
+  sandbox.renderImpactUploadSection({ ...rec, status: "COMPLETED", activatedAt: impact.intervention.activatedAt }, null);
+  assert.equal(elements.get("uploadPostCsvBtn").disabled, false);
+  assert.match(elements.get("impactUploadGuidance").textContent, /2026/);
   assert.match(elements.get("impactBaselineSection").innerHTML, /10/);
   assert.match(elements.get("impactInterventionSection").innerHTML, /ACTIVATED/);
   assert.match(elements.get("impactComparisonSection").innerHTML, /Success Rate/);

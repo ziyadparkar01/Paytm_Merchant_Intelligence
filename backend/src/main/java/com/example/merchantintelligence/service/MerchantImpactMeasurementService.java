@@ -564,7 +564,11 @@ public class MerchantImpactMeasurementService {
   public ImpactInterpretation interpret(
       ComparabilityReport comparability,
       List<ImpactMetricDelta> metrics) {
+    return interpret(comparability, metrics, false);
+  }
 
+  ImpactInterpretation interpret(
+      ComparabilityReport comparability, List<ImpactMetricDelta> metrics, boolean simulated) {
     List<String> improvements = new ArrayList<>();
     List<String> deteriorations = new ArrayList<>();
     List<String> unchanged = new ArrayList<>();
@@ -598,6 +602,10 @@ public class MerchantImpactMeasurementService {
     }
 
     List<String> limitations = new ArrayList<>(comparability.warnings());
+    if (simulated) {
+      headline = "Synthetic simulation only. " + headline;
+      limitations.add("The follow-up ledger contains generated transactions. These differences do not measure real merchant outcomes.");
+    }
     limitations.add("Before/after comparison shows observed changes only; it cannot prove causation or isolate external factors (seasonality, pricing, buyer mix).");
     limitations.add("No guaranteed revenue recovery, cash migration, or customer retention is claimed without direct causal or POS evidence.");
 

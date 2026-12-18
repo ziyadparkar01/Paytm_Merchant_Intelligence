@@ -331,7 +331,9 @@ public class ImpactWorkflowService {
     List<ImpactMetricDelta> metrics = calcService.calculateMetrics(baseline, postCollections, comparability);
     ForecastVsActualReport forecast = calcService.evaluateForecastVsActual(
         rec, baseline, postCollections, comparability);
-    ImpactInterpretation interpretation = calcService.interpret(comparability, metrics);
+    boolean simulated = postCollections.stream().map(Transaction::getReferenceId)
+        .anyMatch(ref -> ref != null && ref.startsWith("SIM-POST-"));
+    ImpactInterpretation interpretation = calcService.interpret(comparability, metrics, simulated);
 
     LocalDateTime measuredAt = LocalDateTime.now();
     BaselineSnapshotResponse baseResp = baseline != null ? calcService.toBaselineResponse(baseline) : null;
