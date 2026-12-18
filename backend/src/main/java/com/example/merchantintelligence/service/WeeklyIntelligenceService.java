@@ -4,7 +4,6 @@ import com.example.merchantintelligence.ml.MerchantFeatureExtractor;
 import com.example.merchantintelligence.ml.MerchantFeatures;
 import com.example.merchantintelligence.model.CopilotRecommendation;
 import com.example.merchantintelligence.model.MerchantUser;
-import com.example.merchantintelligence.model.PaymentProvider;
 import com.example.merchantintelligence.model.Transaction;
 import com.example.merchantintelligence.repository.CopilotRecommendationRepository;
 import com.example.merchantintelligence.repository.MerchantUserRepository;
@@ -16,7 +15,6 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -33,7 +31,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class WeeklyIntelligenceService {
 
-  public static final double MIN_PROVIDER_COVERAGE_PCT = 50.0;
+  public static final double MIN_PROVIDER_COVERAGE_PCT = PaymentMixAnalyticsService.MIN_PROVIDER_COVERAGE_FOR_ALERTS_PCT;
   private static final DateTimeFormatter TS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
   private static final Set<String> APPROVED_STATUSES = Set.of(
       CopilotRecommendation.STATUS_APPROVED,
@@ -172,6 +170,7 @@ public class WeeklyIntelligenceService {
   private final MerchantAlertService alertService;
   private final ConsentService consentService;
   private final MerchantFeatureExtractor featureExtractor;
+  private final PaymentMixAnalyticsService paymentMixService;
 
   public WeeklyIntelligenceService(
       TransactionRepository txRepo,
@@ -182,7 +181,6 @@ public class WeeklyIntelligenceService {
     this(txRepo, recRepo, userRepo, alertService, consentService, new MerchantFeatureExtractor());
   }
 
-  @Autowired
   public WeeklyIntelligenceService(
       TransactionRepository txRepo,
       CopilotRecommendationRepository recRepo,
@@ -190,6 +188,20 @@ public class WeeklyIntelligenceService {
       MerchantAlertService alertService,
       ConsentService consentService,
       MerchantFeatureExtractor featureExtractor) {
+    this(txRepo, recRepo, userRepo, alertService, consentService, featureExtractor,
+        new PaymentMixAnalyticsService(txRepo, userRepo, consentService));
+  }
+
+  @Autowired
+  public WeeklyIntelligenceService(
+      TransactionRepository txRepo,
+      CopilotRecommendationRepository recRepo,
+      MerchantUserRepository userRepo,
+      MerchantAlertService alertService,
+      ConsentService consentService,
+      MerchantFeatureExtractor featureExtractor,
+      PaymentMixAnalyticsService paymentMixService) {
+    this.paymentMixService = paymentMixService;
     this.txRepo = txRepo;
     this.recRepo = recRepo;
     this.userRepo = userRepo;
@@ -207,12 +219,15 @@ public class WeeklyIntelligenceService {
 
     List<Transaction> collections = txRepo.findByMerchantIdOrderByTransactionTimeDesc(mid)
         .stream()
-        .filter(t -> !isConsumerOutgoing(t))
+        .filter(t -> !PaymentMixAnalyticsService.isConsumerOutgoing(t))
         .toList();
-    List<CopilotRecommendation> recs = recRepo.findByMerchantIdAndOwnerSubOrderByCreatedAtDesc(mid, ownerSub);
-    List<MerchantAlert> rawAlerts = alertService.evaluateAlerts(ownerSub);
+    return summarizeLedger(ownerSub, user, mid, isSynthetic, collections, alertService.evaluateLedger(mid, collections));
+  }
 
-    return buildSummary(user, mid, isSynthetic, collections, recs, rawAlerts);
+  WeeklySummaryResponse summarizeLedger(String ownerSub, MerchantUser user, String mid, boolean isSynthetic,
+      List<Transaction> collections, List<MerchantAlert> alerts) {
+    List<CopilotRecommendation> recs = recRepo.findByMerchantIdAndOwnerSubOrderByCreatedAtDesc(mid, ownerSub);
+    return buildSummary(user, mid, isSynthetic, collections, recs, alerts);
   }
 
   WeeklySummaryResponse buildSummary(
@@ -243,7 +258,7 @@ public class WeeklyIntelligenceService {
         : "No transaction batch uploaded yet (batch-only workspace, not continuous live monitoring)";
 
     AcceptanceSummary acceptance = buildAcceptance(collections, f);
-    PaymentMixSummary paymentMix = buildPaymentMix(collections, f);
+    PaymentMixSummary paymentMix = buildPaymentMix(mid, collections, f);
     FailureAndSettlementSummary failures = buildFailuresAndSettlements(collections, f, rawAlerts);
 
     List<ApprovedActionSummary> approvedActions = recs.stream()
@@ -309,8 +324,8 @@ public class WeeklyIntelligenceService {
       }
     }
 
-    double successRatePct = total > 0 ? round2((success * 100.0) / total) : 0.0;
-    double failureRatePct = total > 0 ? round2((failed * 100.0) / total) : 0.0;
+    double successRatePct = total > 0 ? success * 100.0 / total : 0.0;
+    double failureRatePct = total > 0 ? failed * 100.0 / total : 0.0;
     BigDecimal avgTicket = success > 0
         ? successVol.divide(BigDecimal.valueOf(success), 2, RoundingMode.HALF_UP)
         : BigDecimal.ZERO;
@@ -332,7 +347,7 @@ public class WeeklyIntelligenceService {
     );
   }
 
-  private PaymentMixSummary buildPaymentMix(List<Transaction> collections, MerchantFeatures f) {
+  private PaymentMixSummary buildPaymentMix(String mid, List<Transaction> collections, MerchantFeatures f) {
     int total = collections.size();
     if (total == 0) {
       return new PaymentMixSummary(
@@ -341,85 +356,20 @@ public class WeeklyIntelligenceService {
           List.of(), List.of());
     }
 
-    Map<String, long[]> methodCounts = new LinkedHashMap<>();
-    Map<String, BigDecimal> methodVols = new LinkedHashMap<>();
-    Map<PaymentProvider, long[]> providerCounts = new EnumMap<>(PaymentProvider.class);
-    Map<PaymentProvider, BigDecimal> providerVols = new EnumMap<>(PaymentProvider.class);
-    for (PaymentProvider p : PaymentProvider.values()) {
-      providerCounts.put(p, new long[] {0L});
-      providerVols.put(p, BigDecimal.ZERO);
-    }
-
-    long classifiedCount = 0;
-    for (Transaction tx : collections) {
-      BigDecimal amt = safePositive(tx.getAmount());
-      String method = safeUpper(tx.getPaymentMethod());
-      if (method.isEmpty()) {
-        method = "OTHER";
-      }
-      methodCounts.computeIfAbsent(method, k -> new long[] {0L})[0]++;
-      methodVols.merge(method, amt, BigDecimal::add);
-
-      PaymentProvider provider = resolveProvider(tx);
-      providerCounts.get(provider)[0]++;
-      providerVols.merge(provider, amt, BigDecimal::add);
-      if (provider != PaymentProvider.UNKNOWN) {
-        classifiedCount++;
-      }
-    }
-
-    List<MethodShareItem> methodBreakdown = methodCounts.entrySet().stream()
-        .map(e -> new MethodShareItem(
-            e.getKey(),
-            e.getValue()[0],
-            methodVols.getOrDefault(e.getKey(), BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP),
-            round2((e.getValue()[0] * 100.0) / total)))
+    var mix = paymentMixService.analyzeTransactions(mid, collections);
+    var methods = mix.paymentMethods().stream()
+        .map(m -> new MethodShareItem(m.paymentMethod(), m.count(), m.valueInr(), m.countSharePct()))
         .sorted(Comparator.comparingLong(MethodShareItem::txCount).reversed())
         .toList();
-
-    List<ProviderShareItem> providerDistribution = new ArrayList<>();
-    for (PaymentProvider p : PaymentProvider.values()) {
-      long cnt = providerCounts.get(p)[0];
-      providerDistribution.add(new ProviderShareItem(
-          p.name(),
-          cnt,
-          providerVols.getOrDefault(p, BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP),
-          round2((cnt * 100.0) / total)));
-    }
-
-    double coveragePct = round2((classifiedCount * 100.0) / total);
-    long paytmCount = providerCounts.get(PaymentProvider.PAYTM)[0];
-    long unknownCount = providerCounts.get(PaymentProvider.UNKNOWN)[0];
-    long otherKnownCount = total - paytmCount - unknownCount;
-
-    boolean paytmAvailable = coveragePct >= MIN_PROVIDER_COVERAGE_PCT;
-    Double paytmSharePct = paytmAvailable ? round2((paytmCount * 100.0) / total) : null;
-    Double otherKnownSharePct = paytmAvailable ? round2((otherKnownCount * 100.0) / total) : null;
-    double unknownSharePct = round2((unknownCount * 100.0) / total);
-
-    double upiPct = round2(f.upiCountShare() * 100.0);
-    double nonUpiPct = round2(f.cardOtherShare() * 100.0);
-
-    String summaryNote = paytmAvailable
-        ? String.format(Locale.ROOT,
-            "UPI accounts for %.1f%% of transactions (Non-UPI %.1f%%). Provider attribution coverage is %.1f%% with Paytm at %.1f%% share.",
-            upiPct, nonUpiPct, coveragePct, paytmSharePct)
-        : String.format(Locale.ROOT,
-            "UPI accounts for %.1f%% of transactions (Non-UPI %.1f%%). Paytm provider share is unavailable because explicit provider attribution coverage is only %.1f%% (minimum %.0f%% required).",
-            upiPct, nonUpiPct, coveragePct, MIN_PROVIDER_COVERAGE_PCT);
+    var providers = mix.providers().stream()
+        .map(p -> new ProviderShareItem(p.provider(), p.count(), p.valueInr(), p.countShareOfAllPct()))
+        .toList();
 
     return new PaymentMixSummary(
-        upiPct,
-        nonUpiPct,
-        coveragePct,
-        paytmAvailable,
-        paytmSharePct,
-        otherKnownSharePct,
-        unknownSharePct,
-        summaryNote,
-        methodBreakdown,
-        providerDistribution
-    );
+        round2(f.upiCountShare() * 100.0), round2(f.cardOtherShare() * 100.0),
+        mix.providerValueCoveragePct(), mix.paytmPaymentSharePct() != null,
+        mix.paytmPaymentSharePct(), mix.otherProviderSharePct(), mix.unknownProviderSharePct(),
+        mix.paytmShareExplanation(), methods, providers);
   }
 
   private FailureAndSettlementSummary buildFailuresAndSettlements(
@@ -459,9 +409,8 @@ public class WeeklyIntelligenceService {
         .map(a -> new AlertDigest(a.alertKey(), a.severity(), a.title(), a.evidenceSummary()))
         .toList();
 
-    BigDecimal pendingInr = f.settlementDataObserved()
-        ? BigDecimal.valueOf(f.pendingSettlementInr()).setScale(2, RoundingMode.HALF_UP)
-        : null;
+    var pending = ReconciliationService.pendingSettlement(collections);
+    BigDecimal pendingInr = f.settlementDataObserved() ? pending.netAmount() : null;
     Double avgDelay = f.settlementDataObserved() ? round2(f.avgSettlementDelayHours()) : null;
 
     String summaryNote;
@@ -473,14 +422,14 @@ public class WeeklyIntelligenceService {
           topReasons.size());
     } else {
       summaryNote = String.format(Locale.ROOT,
-          "Pending settlement INR %.2f across %.0f order(s); %d discrepancy/unmatched item(s); avg clearing %.1fh.",
-          f.pendingSettlementInr(), f.pendingSettlementCount(), discrepancyCount, f.avgSettlementDelayHours());
+          "Net pending settlement INR %.2f across %d order(s); %d discrepancy/unmatched item(s).",
+          pendingInr, pending.count(), discrepancyCount);
     }
 
     return new FailureAndSettlementSummary(
         topReasons,
         f.settlementDataObserved(),
-        Math.round(f.pendingSettlementCount()),
+        pending.count(),
         pendingInr,
         discrepancyCount,
         avgDelay,
@@ -551,24 +500,14 @@ public class WeeklyIntelligenceService {
     if (priorHalf.isEmpty() || recentHalf.isEmpty()) {
       return null;
     }
-    double priorCov = coveragePct(priorHalf);
-    double recentCov = coveragePct(recentHalf);
-    if (priorCov < MIN_PROVIDER_COVERAGE_PCT || recentCov < MIN_PROVIDER_COVERAGE_PCT) {
+    var prior = paymentMixService.analyzeTransactions(priorHalf.get(0).getMerchantId(), priorHalf);
+    var recent = paymentMixService.analyzeTransactions(recentHalf.get(0).getMerchantId(), recentHalf);
+    if (prior.providerValueCoveragePct() < MIN_PROVIDER_COVERAGE_PCT
+        || recent.providerValueCoveragePct() < MIN_PROVIDER_COVERAGE_PCT
+        || prior.paytmPaymentSharePct() == null || recent.paytmPaymentSharePct() == null) {
       return null;
     }
-    double priorPaytm = paytmSharePct(priorHalf);
-    double recentPaytm = paytmSharePct(recentHalf);
-    return round2(recentPaytm - priorPaytm);
-  }
-
-  private double coveragePct(List<Transaction> list) {
-    long classified = list.stream().filter(t -> resolveProvider(t) != PaymentProvider.UNKNOWN).count();
-    return (classified * 100.0) / list.size();
-  }
-
-  private double paytmSharePct(List<Transaction> list) {
-    long paytm = list.stream().filter(t -> resolveProvider(t) == PaymentProvider.PAYTM).count();
-    return (paytm * 100.0) / list.size();
+    return round2(recent.paytmPaymentSharePct() - prior.paytmPaymentSharePct());
   }
 
   private RecommendedNextAction chooseNextAction(
@@ -618,7 +557,7 @@ public class WeeklyIntelligenceService {
           "Include explicit payment_provider metadata in future CSV exports",
           "ATTRIBUTION_COVERAGE",
           String.format(Locale.ROOT,
-              "Only %.1f%% of transactions carry explicit provider attribution; adding payment_provider unlocks accurate Paytm share tracking.",
+              "Only %.1f%% of successful value has explicit provider attribution; adding payment_provider unlocks accurate Paytm share tracking.",
               mix.providerAttributionCoveragePct()),
           "PAYMENT_MIX_COVERAGE"
       );
@@ -644,11 +583,6 @@ public class WeeklyIntelligenceService {
     );
   }
 
-  private PaymentProvider resolveProvider(Transaction tx) {
-    if (tx == null) return PaymentProvider.UNKNOWN;
-    return PaymentProvider.parseExplicit(tx.getPaymentProvider());
-  }
-
   private BigDecimal safePositive(BigDecimal val) {
     if (val == null || val.compareTo(BigDecimal.ZERO) <= 0) {
       return BigDecimal.ZERO;
@@ -665,9 +599,4 @@ public class WeeklyIntelligenceService {
     return Math.round(v * 100.0) / 100.0;
   }
 
-  private boolean isConsumerOutgoing(Transaction t) {
-    if (t == null || t.getPaymentChannel() == null) return false;
-    String ch = t.getPaymentChannel().toUpperCase(Locale.ROOT);
-    return ch.endsWith("_PAID") || ch.endsWith("_DEBIT");
-  }
 }

@@ -294,7 +294,7 @@ public class MerchantIntelligenceEngine {
     BigDecimal retainedInr = estimateRetainedAmount(winner.actionCode(), winner.recommendationCategory(), f, atRiskVolume);
 
     String whySummary = String.format(Locale.ROOT,
-        "Data Quality: %s | Model Reliability: %s | ML Segment: %s | Category: %s (confidence %.1f%%). "
+        "Data Quality: %s | Model Reliability: %s | ML Segment: %s | Category: %s (uncalibrated class score %.1f%%). "
             + "%d >₹2,000 attempts (%.1f%% failure vs %.1f%% <=₹2,000 failure); 30d forecast ₹%.0f (band ₹%.0f–₹%.0f).",
         dataQuality.dataQualityStatus(),
         dataQuality.modelReliability(),
@@ -673,7 +673,7 @@ public class MerchantIntelligenceEngine {
           hist.priorTxCount(), hist.recentTxCount()));
     }
     patterns.add(String.format(Locale.ROOT,
-        "Tribuo ML Ensemble [%s] mapped merchant to cluster '%s' and opportunity '%s' (calibrated confidence %.1f%%; behavioral anomaly=%s).",
+        "Tribuo ML Ensemble [%s] mapped merchant to cluster '%s' and opportunity '%s' (uncalibrated class score %.1f%%; behavioral anomaly=%s).",
         p.reliabilityStatus(), p.merchantSegment(), p.opportunityType(),
         p.opportunityConfidence() * 100.0, p.anomalous()));
     if (patterns.isEmpty()) {
@@ -747,7 +747,7 @@ public class MerchantIntelligenceEngine {
     }
     long eligibleCount = all.stream().filter(RecommendationAlternative::eligible).count();
     return String.format(Locale.ROOT,
-        "%s scored highest (%d/100) among %d eligible option(s) based on observed transaction friction, eligibility pass, and Tribuo %s signal (confidence %.1f%%).",
+        "%s scored highest (%d/100) among %d eligible option(s) based on observed transaction friction, eligibility pass, and Tribuo %s signal (uncalibrated class score %.1f%%).",
         winner.recommendationCategory(),
         winner.priorityScore(),
         eligibleCount,
@@ -780,6 +780,16 @@ public class MerchantIntelligenceEngine {
       return "MEDIUM";
     }
     return level;
+  }
+
+  static String benefitAssumption(String category) {
+    if (category == null) return "No recovery assumption available.";
+    return switch (category) {
+      case CAT_HIGH_TICKET -> "Scenario assumes 65% of the larger of failed high-ticket UPI value or the number of high-ticket failures multiplied by the average ticket.";
+      case CAT_SETTLEMENT -> "Scenario assumes 85% of pending settlement value, with an INR 5,000 minimum.";
+      case CAT_UPI_GROWTH -> "Scenario assumes 12% of non-UPI volume, with an INR 6,000 minimum.";
+      default -> "No additional revenue is assumed.";
+    };
   }
 
   private BigDecimal estimateRetainedAmount(

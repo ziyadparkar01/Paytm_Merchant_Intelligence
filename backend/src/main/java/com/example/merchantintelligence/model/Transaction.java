@@ -196,6 +196,10 @@ public class Transaction {
     this.merchantId = merchantId;
   }
 
+  public boolean isPanelSample() {
+    return referenceId != null && (referenceId.contains("PANEL-SYN-") || referenceId.contains("SIM-POST-"));
+  }
+
   public String getReferenceId() {
     return referenceId;
   }
@@ -218,6 +222,17 @@ public class Transaction {
 
   public BigDecimal getFeeAmount() {
     return feeAmount;
+  }
+
+  /** A discrepancy is reconciled separately. Pending amounts are net of recorded fees. */
+  public boolean awaitingSettlement() {
+    return "SUCCESS".equalsIgnoreCase(status) && "PENDING_SETTLEMENT".equalsIgnoreCase(settlementStatus);
+  }
+
+  public BigDecimal pendingNetAmount() {
+    if (!awaitingSettlement() || amount == null) return BigDecimal.ZERO;
+    return amount.subtract(feeAmount == null ? BigDecimal.ZERO : feeAmount)
+        .setScale(2, java.math.RoundingMode.HALF_UP);
   }
 
   public BigDecimal getSettledAmount() {

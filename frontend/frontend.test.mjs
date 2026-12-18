@@ -343,6 +343,7 @@ test("renders data quality panel, 6-part evidence, comparison table, and decisio
 
   // Data quality panel & plain language impact note
   assert.match(elements.get("dataQualityBadge").textContent, /NEEDS ATTENTION/);
+  assert.equal(sandbox.reportReliability({ reliabilityStatus: "LOW_CONFIDENCE", confidenceScore: 1 }), "Low Confidence");
   assert.match(elements.get("copilotDataQualityBody").innerHTML, /Missing transaction timestamps/);
   assert.match(elements.get("copilotDataQualityImpact").innerHTML, /2 rows lacked timestamps|timestamps were missing/);
 

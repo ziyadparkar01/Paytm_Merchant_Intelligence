@@ -54,9 +54,13 @@ public class MerchantAlertService {
     String mid = user.getActiveMerchantId();
     List<Transaction> collections = txRepo.findByMerchantIdOrderByTransactionTimeDesc(mid)
         .stream()
-        .filter(t -> !isConsumerOutgoing(t))
+        .filter(t -> !PaymentMixAnalyticsService.isConsumerOutgoing(t))
         .toList();
 
+    return evaluateLedger(mid, collections);
+  }
+
+  List<MerchantAlert> evaluateLedger(String mid, List<Transaction> collections) {
     LocalDateTime now = LocalDateTime.now();
     if (collections.size() < DecisionThresholds.MIN_TXNS_FOR_INFERENCE) {
       return List.of(new MerchantAlert(
@@ -91,14 +95,15 @@ public class MerchantAlertService {
     }
 
     // 2. Settlement delays or pending backlog (only when settlement data exists)
-    if (f.settlementDataObserved() && (f.pendingSettlementInr() >= 5000.0 || f.avgSettlementDelayHours() >= 36.0)) {
+    var pending = ReconciliationService.pendingSettlement(collections);
+    if (f.settlementDataObserved() && (pending.netAmount().doubleValue() >= 5000.0 || f.avgSettlementDelayHours() >= 36.0)) {
       deduped.putIfAbsent("SETTLEMENT_DELAY", new MerchantAlert(
           "SETTLEMENT_DELAY",
-          f.pendingSettlementInr() >= 20000.0 || f.avgSettlementDelayHours() >= 48.0 ? "HIGH" : "MEDIUM",
+          pending.netAmount().doubleValue() >= 20000.0 || f.avgSettlementDelayHours() >= 48.0 ? "HIGH" : "MEDIUM",
           "Settlement delays or pending payouts require attention",
           String.format(Locale.ROOT,
-              "Observed ₹%.0f pending settlement across %.0f order(s) with %.1fh average clearing time.",
-              f.pendingSettlementInr(), f.pendingSettlementCount(), f.avgSettlementDelayHours()),
+              "Net pending settlement is ₹%.2f across %d order(s).",
+              pending.netAmount(), pending.count()),
           "avg_settlement_delay_hours",
           now
       ));
@@ -148,9 +153,4 @@ public class MerchantAlertService {
     return new ArrayList<>(deduped.values());
   }
 
-  private boolean isConsumerOutgoing(Transaction t) {
-    if (t.getPaymentChannel() == null) return false;
-    String ch = t.getPaymentChannel().toUpperCase(Locale.ROOT);
-    return ch.endsWith("_PAID") || ch.endsWith("_DEBIT");
-  }
 }

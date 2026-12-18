@@ -331,13 +331,12 @@ public class ImpactWorkflowService {
     List<ImpactMetricDelta> metrics = calcService.calculateMetrics(baseline, postCollections, comparability);
     ForecastVsActualReport forecast = calcService.evaluateForecastVsActual(
         rec, baseline, postCollections, comparability);
-    boolean simulated = postCollections.stream().map(Transaction::getReferenceId)
-        .anyMatch(ref -> ref != null && ref.startsWith("SIM-POST-"));
+    boolean simulated = postCollections.stream().anyMatch(Transaction::isPanelSample);
     ImpactInterpretation interpretation = calcService.interpret(comparability, metrics, simulated);
 
     LocalDateTime measuredAt = LocalDateTime.now();
     BaselineSnapshotResponse baseResp = baseline != null ? calcService.toBaselineResponse(baseline) : null;
-    InterventionResponse intResp = intervention != null ? toInterventionResponse(intervention) : null;
+    InterventionResponse intResp = intervention != null ? toInterventionResponse(intervention, postBatch) : null;
 
     ImpactMeasurementResponse draft = new ImpactMeasurementResponse(
         null,
@@ -382,12 +381,24 @@ public class ImpactWorkflowService {
 
   public ImpactMeasurementResponse getImpact(String ownerSub, Long recommendationId) {
     consentService.requireActiveConsent(ownerSub);
+    CurrentImpact current = currentImpact(ownerSub, recommendationId);
+    if (current.measurement() == null) {
+      throw new EntityNotFoundException("No measurement recorded for the current follow-up batch.");
+    }
+    return current.measurement();
+  }
+
+  record CurrentImpact(String batchId, ImpactMeasurementResponse measurement) {}
+
+  // A previous measurement stays in history when a new batch is awaiting measurement.
+  CurrentImpact currentImpact(String ownerSub, Long recommendationId) {
     CopilotRecommendation rec = ownedRecommendation(ownerSub, recommendationId);
-    return measurementRepo
-        .findFirstByRecommendationIdAndOwnerSubOrderByMeasuredAtDesc(recommendationId, ownerSub)
-        .map(m -> deserializeMeasurement(m, rec))
-        .orElseThrow(() -> new EntityNotFoundException(
-            "No impact measurement recorded yet for recommendation " + recommendationId + "."));
+    String batchId = batchRepo.findFirstByRecommendationIdAndOwnerSubOrderByUploadedAtDesc(recommendationId, ownerSub)
+        .map(PostInterventionBatch::getBatchId).orElse(null);
+    var measurement = measurementRepo
+        .findFirstByRecommendationIdAndOwnerSubAndPostBatchIdOrderByMeasuredAtDescIdDesc(recommendationId, ownerSub, batchId)
+        .map(m -> deserializeMeasurement(m, rec)).orElse(null);
+    return new CurrentImpact(batchId, measurement);
   }
 
   public List<ImpactMeasurementResponse> getImpactHistory(String ownerSub) {
@@ -429,7 +440,7 @@ public class ImpactWorkflowService {
     }
   }
 
-  private InterventionResponse toInterventionResponse(RecommendationIntervention i) {
+  private InterventionResponse toInterventionResponse(RecommendationIntervention i, PostInterventionBatch batch) {
     return new InterventionResponse(
         i.getId(),
         i.getRecommendationId(),
@@ -440,10 +451,10 @@ public class ImpactWorkflowService {
         i.getApprovedAt(),
         i.getActivatedAt(),
         i.getCompletedAt(),
-        i.getMeasurementStart(),
-        i.getMeasurementEnd(),
+        batch == null ? null : batch.getMeasurementStart(),
+        batch == null ? null : batch.getMeasurementEnd(),
         i.getBaselineSnapshotId(),
-        i.getPostBatchId(),
+        batch == null ? null : batch.getBatchId(),
         i.getNotes()
     );
   }

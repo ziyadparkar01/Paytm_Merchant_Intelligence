@@ -17,11 +17,19 @@ import org.springframework.transaction.annotation.Transactional;
 public interface TransactionRepository
     extends JpaRepository<Transaction, Long>, JpaSpecificationExecutor<Transaction> {
 
+  // Follow-up batches belong to a separate comparison period. Keep them accessible
+  // to explicit batch lookups, deduplication and consent deletion only.
+  String POST_BATCH_PATTERN = "POST-%";
+  String LEDGER = "t.merchantId = :merchantId AND (t.importBatchId IS NULL OR t.importBatchId NOT LIKE '"
+      + POST_BATCH_PATTERN + "')";
+  String LEDGER_BY_STATUS = LEDGER + " AND UPPER(t.status) = UPPER(:status)";
+
   @Transactional
   long deleteByMerchantId(String merchantId);
 
   List<Transaction> findAllByOrderByTransactionTimeDesc();
 
+  @Query("SELECT t FROM Transaction t WHERE " + LEDGER + " ORDER BY t.transactionTime DESC")
   List<Transaction> findByMerchantIdOrderByTransactionTimeDesc(String merchantId);
 
   List<Transaction> findByMerchantIdAndImportBatchIdOrderByTransactionTimeDesc(
@@ -29,17 +37,21 @@ public interface TransactionRepository
 
   List<Transaction> findByStatusIgnoreCaseOrderByTransactionTimeDesc(String status);
 
+  @Query("SELECT t FROM Transaction t WHERE " + LEDGER_BY_STATUS + " ORDER BY t.transactionTime DESC")
   List<Transaction> findByMerchantIdAndStatusIgnoreCaseOrderByTransactionTimeDesc(
       String merchantId, String status);
 
   List<Transaction> findByStatusIgnoreCaseOrderByTransactionTimeAsc(String status);
 
+  @Query("SELECT t FROM Transaction t WHERE " + LEDGER_BY_STATUS + " ORDER BY t.transactionTime ASC")
   List<Transaction> findByMerchantIdAndStatusIgnoreCaseOrderByTransactionTimeAsc(
       String merchantId, String status);
 
   List<Transaction> findByTransactionTimeBetweenOrderByTransactionTimeAsc(
       LocalDateTime start, LocalDateTime end);
 
+  @Query("SELECT t FROM Transaction t WHERE " + LEDGER
+      + " AND t.transactionTime BETWEEN :start AND :end ORDER BY t.transactionTime ASC")
   List<Transaction> findByMerchantIdAndTransactionTimeBetweenOrderByTransactionTimeAsc(
       String merchantId, LocalDateTime start, LocalDateTime end);
 
@@ -47,10 +59,12 @@ public interface TransactionRepository
 
   long countByMerchantIdIsNull();
 
+  @Query("SELECT COUNT(t) FROM Transaction t WHERE " + LEDGER)
   long countByMerchantId(String merchantId);
 
   long countByStatusIgnoreCase(String status);
 
+  @Query("SELECT COUNT(t) FROM Transaction t WHERE " + LEDGER_BY_STATUS)
   long countByMerchantIdAndStatusIgnoreCase(String merchantId, String status);
 
   boolean existsByReferenceId(String referenceId);
@@ -66,12 +80,7 @@ public interface TransactionRepository
   @Query("SELECT COALESCE(SUM(t.amount), 0) FROM Transaction t WHERE UPPER(t.status) = UPPER(:status)")
   BigDecimal sumAmountByStatus(@Param("status") String status);
 
-  @Query("""
-      SELECT COALESCE(SUM(t.amount), 0)
-      FROM Transaction t
-      WHERE t.merchantId = :merchantId
-        AND UPPER(t.status) = UPPER(:status)
-      """)
+  @Query("SELECT COALESCE(SUM(t.amount), 0) FROM Transaction t WHERE " + LEDGER_BY_STATUS)
   BigDecimal sumAmountByMerchantAndStatus(
       @Param("merchantId") String merchantId,
       @Param("status") String status);
@@ -88,14 +97,8 @@ public interface TransactionRepository
       @Param("start") LocalDateTime start,
       @Param("end") LocalDateTime end);
 
-  @Query("""
-      SELECT COALESCE(SUM(t.amount), 0)
-      FROM Transaction t
-      WHERE t.merchantId = :merchantId
-        AND UPPER(t.status) = UPPER(:status)
-        AND t.transactionTime >= :start
-        AND t.transactionTime < :end
-      """)
+  @Query("SELECT COALESCE(SUM(t.amount), 0) FROM Transaction t WHERE " + LEDGER_BY_STATUS
+      + " AND t.transactionTime >= :start AND t.transactionTime < :end")
   BigDecimal sumAmountByMerchantStatusAndTimeRange(
       @Param("merchantId") String merchantId,
       @Param("status") String status,
@@ -114,14 +117,8 @@ public interface TransactionRepository
       @Param("start") LocalDateTime start,
       @Param("end") LocalDateTime end);
 
-  @Query("""
-      SELECT COUNT(t)
-      FROM Transaction t
-      WHERE t.merchantId = :merchantId
-        AND UPPER(t.status) = UPPER(:status)
-        AND t.transactionTime >= :start
-        AND t.transactionTime < :end
-      """)
+  @Query("SELECT COUNT(t) FROM Transaction t WHERE " + LEDGER_BY_STATUS
+      + " AND t.transactionTime >= :start AND t.transactionTime < :end")
   long countByMerchantStatusAndTimeRange(
       @Param("merchantId") String merchantId,
       @Param("status") String status,
@@ -137,13 +134,7 @@ public interface TransactionRepository
       """)
   List<Object[]> summarizeSuccessfulByPaymentMethod();
 
-  @Query("""
-      SELECT t.paymentMethod, COALESCE(SUM(t.amount), 0), COUNT(t)
-      FROM Transaction t
-      WHERE t.merchantId = :merchantId
-        AND UPPER(t.status) = 'SUCCESS'
-      GROUP BY t.paymentMethod
-      ORDER BY COALESCE(SUM(t.amount), 0) DESC
-      """)
+  @Query("SELECT t.paymentMethod, COALESCE(SUM(t.amount), 0), COUNT(t) FROM Transaction t WHERE " + LEDGER
+      + " AND UPPER(t.status) = 'SUCCESS' GROUP BY t.paymentMethod ORDER BY COALESCE(SUM(t.amount), 0) DESC")
   List<Object[]> summarizeSuccessfulByMerchantAndPaymentMethod(@Param("merchantId") String merchantId);
 }

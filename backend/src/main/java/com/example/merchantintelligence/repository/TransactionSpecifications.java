@@ -31,6 +31,9 @@ public final class TransactionSpecifications {
     return (root, query, cb) -> {
       List<Predicate> predicates = new ArrayList<>();
 
+      predicates.add(cb.or(cb.isNull(root.get("importBatchId")),
+          cb.notLike(root.get("importBatchId"), TransactionRepository.POST_BATCH_PATTERN)));
+
       if (merchantId != null && !merchantId.isBlank()) {
         predicates.add(cb.equal(root.get("merchantId"), merchantId.trim()));
       }

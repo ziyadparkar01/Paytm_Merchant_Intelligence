@@ -5,10 +5,8 @@ import com.example.merchantintelligence.dto.ImpactMeasurementPayload.ImpactMeasu
 import com.example.merchantintelligence.dto.ImpactMeasurementPayload.ImpactMetricDelta;
 import com.example.merchantintelligence.ml.MerchantFeatureExtractor;
 import com.example.merchantintelligence.ml.MerchantFeatures;
-import com.example.merchantintelligence.model.CopilotRecommendation;
 import com.example.merchantintelligence.model.MerchantUser;
 import com.example.merchantintelligence.model.Transaction;
-import com.example.merchantintelligence.repository.CopilotRecommendationRepository;
 import com.example.merchantintelligence.repository.MerchantUserRepository;
 import com.example.merchantintelligence.repository.TransactionRepository;
 import com.example.merchantintelligence.service.MerchantAlertService.MerchantAlert;
@@ -36,6 +34,8 @@ import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Exports a deterministic, 100% local, PII-free 10-section (A-J) Merchant Intelligence PDF report
@@ -97,6 +97,7 @@ public class MerchantReportService {
     this.weeklyIntelligenceService = weeklyIntelligenceService;
   }
 
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public byte[] exportPdfReport(String ownerSub) {
     consentService.requireActiveConsent(ownerSub);
     MerchantUser user = userRepo.findByGoogleSub(ownerSub)
@@ -106,16 +107,19 @@ public class MerchantReportService {
 
     List<Transaction> collections = txRepo.findByMerchantIdOrderByTransactionTimeDesc(mid)
         .stream()
-        .filter(t -> !isConsumerOutgoing(t))
+        .filter(t -> !PaymentMixAnalyticsService.isConsumerOutgoing(t))
         .toList();
+    isSynthetic = isSynthetic || collections.stream().anyMatch(Transaction::isPanelSample);
     MerchantFeatures f = featureExtractor.extract(collections);
-    List<MerchantAlert> alerts = alertService.evaluateAlerts(ownerSub);
+    List<MerchantAlert> alerts = alertService.evaluateLedger(mid, collections);
     List<CopilotRecommendationResponse> recs = copilotService.listRecommendations(ownerSub);
-    List<ImpactMeasurementResponse> impacts = impactWorkflowService.getImpactHistory(ownerSub);
+    var current = recs.isEmpty() ? new ImpactWorkflowService.CurrentImpact(null, null)
+        : impactWorkflowService.currentImpact(ownerSub, recs.get(0).id());
 
     WeeklySummaryResponse weekly = resolveWeeklySummary(ownerSub, user, mid, isSynthetic, collections, alerts);
 
-    return renderReport(user, mid, isSynthetic, collections, f, alerts, recs, impacts, weekly);
+    return renderReport(user, isSynthetic, collections, f, alerts, recs, current, weekly,
+        copilotService.computeLedgerMetrics(collections));
   }
 
   private WeeklySummaryResponse resolveWeeklySummary(
@@ -126,7 +130,7 @@ public class MerchantReportService {
       List<Transaction> collections,
       List<MerchantAlert> alerts) {
     if (weeklyIntelligenceService != null) {
-      return weeklyIntelligenceService.getWeeklySummary(ownerSub);
+      return weeklyIntelligenceService.summarizeLedger(ownerSub, user, mid, isSynthetic, collections, alerts);
     }
     WeeklyIntelligenceService fallback = new WeeklyIntelligenceService(
         txRepo, null, userRepo, alertService, consentService, featureExtractor);
@@ -135,17 +139,20 @@ public class MerchantReportService {
 
   private byte[] renderReport(
       MerchantUser user,
-      String mid,
       boolean isSynthetic,
       List<Transaction> collections,
       MerchantFeatures f,
       List<MerchantAlert> alerts,
       List<CopilotRecommendationResponse> recs,
-      List<ImpactMeasurementResponse> impacts,
-      WeeklySummaryResponse weekly) {
+      ImpactWorkflowService.CurrentImpact current,
+      WeeklySummaryResponse weekly,
+      CopilotService.LedgerMetrics ledger) {
 
     CopilotRecommendationResponse latestRec = recs.isEmpty() ? null : recs.get(0);
-    ImpactMeasurementResponse latestImpact = impacts.isEmpty() ? null : impacts.get(0);
+    ImpactMeasurementResponse latestImpact = current.measurement();
+    boolean stale = latestRec != null && !matchesLedger(latestRec, ledger, f);
+    boolean supported = latestRec != null && !stale
+        && ("VALID".equals(latestRec.reliabilityStatus()) || "LOW_CONFIDENCE".equals(latestRec.reliabilityStatus()));
 
     try (PDDocument doc = new PDDocument(); ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
       PdfComposer pdf = new PdfComposer(doc, isSynthetic);
@@ -153,7 +160,6 @@ public class MerchantReportService {
       // Cover / Title Header on Page 1
       pdf.drawTopBanner(
           safeAscii(user.getMerchantName()),
-          safeAscii(mid),
           formatWindow(weekly.periodStart(), weekly.periodEnd(), f.observedDays()),
           weekly.dataFreshnessLabel(),
           isSynthetic);
@@ -161,19 +167,20 @@ public class MerchantReportService {
       // A. Executive Summary
       pdf.sectionHeading("A. Executive Summary");
       String originNote = isSynthetic
-          ? "SYNTHETIC DEMONSTRATION DATA - generated locally for prototype evaluation, not live Paytm merchant data."
+          ? "SYNTHETIC DEMONSTRATION DATA - this workspace includes example transactions for prototype evaluation."
           : "UPLOADED WORKSPACE LEDGER - computed locally from consented merchant batch uploads.";
       pdf.calloutBox(originNote, isSynthetic ? BADGE_SYNTH_BG : BG_LIGHT, isSynthetic ? BADGE_SYNTH_FG : TEXT_DARK);
+      pdf.paragraph("Sections A-C cover the main receipt ledger. Follow-up uploads are excluded and evaluated separately in section H.", TEXT_MUTED);
       pdf.keyValueTable(List.of(
-          new String[] {"Workspace / Merchant", safeAscii(user.getMerchantName()) + " (" + safeAscii(mid) + ")"},
+          new String[] {"Workspace / Merchant", safeAscii(user.getMerchantName())},
           new String[] {"Reporting Period", formatWindow(weekly.periodStart(), weekly.periodEnd(), f.observedDays())},
           new String[] {"Transactions / Success Rate",
-              weekly.acceptance().transactionCount() + " txns | "
+              collections.isEmpty() ? "0 txns | rates unavailable" : weekly.acceptance().transactionCount() + " txns | "
                   + formatPct(weekly.acceptance().successRatePct()) + " success | "
                   + formatPct(weekly.acceptance().failureRatePct()) + " failure"},
           new String[] {"Successful Digital Volume", formatInr(weekly.acceptance().successfulVolumeInr())},
           new String[] {"Primary Recommended Next Step",
-              weekly.recommendedNextAction() != null ? safeAscii(weekly.recommendedNextAction().title()) : "N/A"}
+              stale ? "Run analysis again after the ledger change." : weekly.recommendedNextAction() != null ? safeAscii(weekly.recommendedNextAction().title()) : "N/A"}
       ));
 
       // B. Transaction Overview
@@ -190,20 +197,20 @@ public class MerchantReportService {
                     weekly.acceptance().successfulCount() + " success, " + weekly.acceptance().failedCount() + " failed/dropped"},
                 new String[] {"Successful Payment Volume", formatInr(weekly.acceptance().successfulVolumeInr()),
                     "Attempted: " + formatInr(weekly.acceptance().attemptedVolumeInr())},
-                new String[] {"Average / P90 Ticket Size", formatInr(weekly.acceptance().avgTicketInr()),
+                new String[] {"Avg successful payment", formatInr(weekly.acceptance().avgTicketInr()),
                     "P90 ticket: " + formatInr(BigDecimal.valueOf(f.p90TicketInr()))},
                 new String[] {"High-Ticket (>INR 2,000) Fail Rate",
                     weekly.acceptance().highTicketFailureRatePct() != null
                         ? formatPct(weekly.acceptance().highTicketFailureRatePct())
                         : "N/A",
-                    Math.round(f.highTicketOver2kCount()) + " high-ticket order(s) observed"},
-                new String[] {"Pending Settlement Balance",
+                    f.highTicketFailedCount() + " failed / " + Math.round(f.highTicketOver2kCount()) + " attempts"},
+                new String[] {"Pending Settlement Balance (net)",
                     weekly.failuresAndSettlements().settlementDataObserved()
                         ? formatInr(weekly.failuresAndSettlements().pendingSettlementInr())
                         : "N/A",
                     weekly.failuresAndSettlements().settlementDataObserved()
                         ? weekly.failuresAndSettlements().pendingSettlementCount() + " pending, "
-                            + weekly.failuresAndSettlements().discrepancyCount() + " discrepancies"
+                            + weekly.failuresAndSettlements().discrepancyCount() + " discrepancies or unmatched"
                         : "Settlement fields absent in upload"}
             ));
       }
@@ -213,15 +220,14 @@ public class MerchantReportService {
       var mix = weekly.paymentMix();
       pdf.paragraph(safeAscii(mix.summaryNote()), TEXT_DARK);
       pdf.keyValueTable(List.of(
-          new String[] {"UPI vs Non-UPI Share", formatPct(mix.upiSharePct()) + " UPI / " + formatPct(mix.nonUpiSharePct()) + " Non-UPI"},
-          new String[] {"Provider Attribution Coverage", formatPct(mix.providerAttributionCoveragePct()) + " explicitly classified"},
-          new String[] {"Paytm Provider Share",
+          new String[] {"UPI vs Non-UPI (attempts)", formatPct(mix.upiSharePct()) + " UPI / " + formatPct(mix.nonUpiSharePct()) + " Non-UPI"},
+          new String[] {"Provider coverage (successful value)", formatPct(mix.providerAttributionCoveragePct()) + " explicitly classified"},
+          new String[] {"Paytm share of classified value",
               mix.paytmShareAvailable() && mix.paytmSharePct() != null
                   ? formatPct(mix.paytmSharePct())
-                  : "N/A (coverage < " + Math.round(WeeklyIntelligenceService.MIN_PROVIDER_COVERAGE_PCT) + "%)"},
-          new String[] {"Other Known / Unknown Share",
-              (mix.otherKnownProviderSharePct() != null ? formatPct(mix.otherKnownProviderSharePct()) : "N/A")
-                  + " other known | " + formatPct(mix.unknownProviderSharePct()) + " UNKNOWN"}
+                  : "N/A"},
+          new String[] {"Other share of classified value",
+              mix.otherKnownProviderSharePct() != null ? formatPct(mix.otherKnownProviderSharePct()) : "N/A"}
       ));
       if (!mix.methodBreakdown().isEmpty()) {
         List<String[]> methodRows = new ArrayList<>();
@@ -229,7 +235,7 @@ public class MerchantReportService {
           methodRows.add(new String[] {safeAscii(m.method()), String.valueOf(m.txCount()), formatInr(m.volumeInr()), formatPct(m.sharePct())});
         }
         pdf.alignedTable(
-            new String[] {"Payment Method", "Txns", "Volume (INR)", "Share"},
+            new String[] {"Payment Method", "Attempts", "Attempted (INR)", "Attempt share"},
             new float[] {185f, 80f, 150f, 100f},
             new int[] {0, 1, 1, 1},
             methodRows);
@@ -240,7 +246,7 @@ public class MerchantReportService {
           provRows.add(new String[] {safeAscii(p.provider()), String.valueOf(p.txCount()), formatInr(p.volumeInr()), formatPct(p.sharePct())});
         }
         pdf.alignedTable(
-            new String[] {"Payment Provider", "Txns", "Volume (INR)", "Share"},
+            new String[] {"Payment Provider", "Attempts", "Attempted (INR)", "Attempt share"},
             new float[] {185f, 80f, 150f, 100f},
             new int[] {0, 1, 1, 1},
             provRows);
@@ -279,7 +285,9 @@ public class MerchantReportService {
 
       // D. Merchant Segmentation & Analytics
       pdf.sectionHeading("D. Merchant Segmentation & Analytics");
-      if (latestRec == null) {
+      if (stale) {
+        pdf.paragraph("The main ledger changed since the last analysis. Run analysis again for current model estimates.", TEXT_MUTED);
+      } else if (latestRec == null) {
         pdf.paragraph("No Tribuo ML analysis run recorded yet for this workspace. Run Business Analysis in AI Copilot to compute segment, anomaly score, opportunity class, and 30-day conformal forecast.", TEXT_MUTED);
       } else {
         pdf.alignedTable(
@@ -294,10 +302,12 @@ public class MerchantReportService {
                     "One-Class SVM distance"},
                 new String[] {"Opportunity Classification",
                     safeAscii(orNa(latestRec.opportunityType())),
-                    String.format(Locale.ROOT, "Confidence %.1f%%", latestRec.confidenceScore() * 100.0)},
+                    "Model class, not calibrated certainty"},
                 new String[] {"30-Day Volume Forecast",
-                    formatInr(latestRec.projected30dVolumeInr()),
-                    "80% band: " + formatInr(latestRec.forecastLowerInr()) + " - " + formatInr(latestRec.forecastUpperInr())},
+                    supported ? formatInr(latestRec.projected30dVolumeInr()) : "Withheld",
+                    supported && latestRec.forecastLowerInr() != null && latestRec.forecastUpperInr() != null
+                        ? "Estimated range: " + formatInr(latestRec.forecastLowerInr()) + " - " + formatInr(latestRec.forecastUpperInr())
+                        : "Range unavailable"},
                 new String[] {"Prediction Reliability",
                     safeAscii(orNa(latestRec.reliabilityStatus())),
                     "Data quality: " + safeAscii(orNa(latestRec.dataQualityStatus()))}
@@ -306,26 +316,33 @@ public class MerchantReportService {
 
       // E. Commercial Opportunity Assessment
       pdf.sectionHeading("E. Commercial Opportunity Assessment");
-      if (latestRec == null) {
-        pdf.paragraph("Commercial opportunity scoring will appear after running AI Copilot analysis on at least 5 valid transactions.", TEXT_MUTED);
+      if (collections.isEmpty()) {
+        pdf.paragraph("No receipt transactions available.", TEXT_MUTED);
       } else {
+        pdf.paragraph("UPI amounts use the last 30 calendar days ending on the latest receipt date. Exposure counts successful payments. At-risk volume counts failed attempts only.", TEXT_MUTED);
         pdf.alignedTable(
             new String[] {"Commercial Metric", "Value", "Interpretation"},
             new float[] {195f, 130f, 190f},
             new int[] {0, 1, 0},
             List.of(
-                new String[] {"Monthly UPI Volume", formatInr(latestRec.monthlyUpiVolume()),
-                    latestRec.eligibleAbove1L() ? "Above INR 1,00,000 threshold" : "Below INR 1,00,000 threshold"},
-                new String[] {"Large UPI (>INR 2,000) Exposure", formatInr(latestRec.largeUpiVolume()),
-                    latestRec.largeUpiCount() + " transaction(s)"},
-                new String[] {"At-Risk High-Ticket Volume", formatInr(latestRec.atRiskVolume()),
-                    latestRec.atRiskCount() + " transaction(s) flagged"},
-                new String[] {"Estimated Monthly Benefit", formatInr(latestRec.projectedRetainedMonthlyInr()),
-                    "Modeled estimate only, not guaranteed"}
+                new String[] {"Monthly UPI Volume", formatInr(ledger.monthlyUpiVolume()),
+                    ledger.eligibleAbove1L() ? "At or above INR 1,00,000" : "Below INR 1,00,000 threshold"},
+                new String[] {"Large UPI (>INR 2,000) Exposure", formatInr(ledger.largeUpiVolume()),
+                    ledger.largeUpiCount() + " transaction(s)"},
+                new String[] {"At-Risk High-Ticket Volume", formatInr(ledger.atRiskVolume()),
+                    ledger.atRiskCount() + " transaction(s) flagged"},
+                new String[] {"Monthly benefit scenario",
+                    supported
+                        ? formatInr(latestRec.projectedRetainedMonthlyInr()) : "Withheld",
+                    supported
+                        ? "Illustrative assumption only" : "Requires a supported analysis"}
             ));
-        pdf.paragraph("Assessment Summary: " + safeAscii(orNa(latestRec.merchantBenefitSummary())), TEXT_DARK);
-        pdf.paragraph("Product Suitability & Dual-Party Economics: Recommended action " + safeAscii(orNa(latestRec.recommendedAction()))
-            + " is constrained by compliance guardrails (no customer surcharges). Paytm benefit depends on retaining/growing eligible classified volume; actual MDR contribution requires an approved rate card and verified processing cost inputs.", TEXT_MUTED);
+        if (supported) {
+          pdf.paragraph("Action for review: " + safeAscii(orNa(latestRec.actionTitle()))
+              + ". Forecasts use synthetic training data. The estimated range has no guaranteed coverage.", TEXT_MUTED);
+          pdf.paragraph(MerchantIntelligenceEngine.benefitAssumption(latestRec.recommendationCategory())
+              + " This is hypothetical and does not establish recoverable revenue.", TEXT_MUTED);
+        }
       }
 
       // F. MDR Scenario Analysis
@@ -333,7 +350,7 @@ public class MerchantReportService {
       pdf.calloutBox(
           "ASSUMPTION NOTICE: MDR figures below are modeled / hypothetical policy scenarios only — not live Paytm commercial pricing quotes or contractual terms.",
           BG_LIGHT, NAVY);
-      if (latestRec == null) {
+      if (collections.isEmpty()) {
         pdf.alignedTable(
             new String[] {"MDR Scenario Parameter", "Current / Baseline", "Proposed / Hypothetical"},
             new float[] {215f, 150f, 150f},
@@ -346,15 +363,15 @@ public class MerchantReportService {
             ));
       } else {
         pdf.alignedTable(
-            new String[] {"MDR Scenario Parameter", "Current Baseline", "Announced Scenario (@0.30%)"},
+            new String[] {"MDR Scenario Parameter", "Zero-fee assumption", "Illustrative scenario"},
             new float[] {215f, 150f, 150f},
             new int[] {0, 1, 1},
             List.of(
-                new String[] {"Eligibility (>INR 1L/mo UPI)", latestRec.eligibleAbove1L() ? "Eligible" : "Not Eligible",
-                    latestRec.eligibleAbove1L() ? "Eligible" : "N/A"},
-                new String[] {"Eligible >INR 2,000 UPI Volume", formatInr(latestRec.largeUpiVolume()), formatInr(latestRec.largeUpiVolume())},
+                new String[] {"Eligibility (>=INR 1L/mo UPI)", ledger.eligibleAbove1L() ? "Eligible" : "Not Eligible",
+                    ledger.eligibleAbove1L() ? "Eligible" : "N/A"},
+                new String[] {"Eligible >INR 2,000 UPI Volume", formatInr(ledger.largeUpiVolume()), formatInr(ledger.largeUpiVolume())},
                 new String[] {"Policy MDR Rate Assumption", "0.00% (0 bps)", "0.30% (30 bps hypothetical)"},
-                new String[] {"Projected Monthly MDR Impact", formatInr(BigDecimal.ZERO), formatInr(latestRec.projectedMdrCost())},
+                new String[] {"Projected Monthly MDR Impact", formatInr(BigDecimal.ZERO), formatInr(ledger.projectedMdrCost())},
                 new String[] {"User-Entered Custom Simulator Inputs", "N/A", "N/A (interactive simulator)"}
             ));
       }
@@ -368,8 +385,8 @@ public class MerchantReportService {
         for (CopilotRecommendationResponse r : recs.stream().limit(6).toList()) {
           recRows.add(new String[] {
               "#" + r.id(),
-              safeAscii(orNa(r.recommendationCategory())),
-              safeAscii(truncate(orNa(r.actionTitle()), 36)),
+              safeAscii(orNa(r.recommendationCategory())).replace('_', ' '),
+              safeAscii(orNa(r.actionTitle())),
               safeAscii(orNa(r.riskLevel())),
               safeAscii(orNa(r.status())),
               r.decidedAt() != null ? r.decidedAt().format(TS_FMT) : "Pending"
@@ -377,18 +394,24 @@ public class MerchantReportService {
         }
         pdf.alignedTable(
             new String[] {"ID", "Category", "Action", "Risk", "Status", "Decided"},
-            new float[] {35f, 105f, 165f, 55f, 75f, 80f},
+            new float[] {52f, 108f, 138f, 44f, 91f, 82f},
             new int[] {0, 0, 0, 0, 0, 0},
             recRows);
       }
 
       // H. Before / After Impact
+      pdf.ensureSpace(165f);
       pdf.sectionHeading("H. Before / After Impact");
       pdf.calloutBox(
           "NON-CAUSAL DISCLAIMER: Before/after comparisons report observed ledger differences between uploaded batches only. They do NOT prove causal impact or guarantee future revenue.",
           BADGE_INFO_BG, BADGE_INFO_FG);
+      if (latestRec != null) {
+        pdf.paragraph("Current recommendation #" + latestRec.id() + " | " + safeAscii(latestRec.status()), TEXT_MUTED);
+      }
       if (latestImpact == null) {
-        pdf.paragraph("No before/after impact measurement has been recorded yet. Approve an action and upload a post-intervention CSV to measure observed changes.", TEXT_MUTED);
+        pdf.paragraph(current.batchId() == null
+            ? "No follow-up measurement for the current recommendation. Activate an approved action and upload a later ledger."
+            : "Follow-up batch " + current.batchId() + " uploaded. Select Measure Before/After Impact to compare it.", TEXT_MUTED);
       } else {
         pdf.keyValueTable(List.of(
             new String[] {"Comparability Status",
@@ -400,6 +423,19 @@ public class MerchantReportService {
             new String[] {"Interpretation Headline",
                 latestImpact.interpretation() != null ? safeAscii(orNa(latestImpact.interpretation().overallHeadline())) : "N/A"}
         ));
+        if (latestImpact.intervention() != null && latestImpact.intervention().measurementStart() != null
+            && latestImpact.intervention().measurementEnd() != null) {
+          pdf.paragraph("Follow-up period: " + latestImpact.intervention().measurementStart().format(TS_FMT)
+              + " to " + latestImpact.intervention().measurementEnd().format(TS_FMT), TEXT_MUTED);
+        }
+        if (latestImpact.comparability() != null) {
+          if (latestImpact.comparability().blockingReasons() != null) {
+            for (String reason : latestImpact.comparability().blockingReasons()) pdf.bullet(reason);
+          }
+          if (latestImpact.comparability().warnings() != null) {
+            for (String warning : latestImpact.comparability().warnings()) pdf.bullet(warning);
+          }
+        }
         if (latestImpact.metrics() != null && !latestImpact.metrics().isEmpty()) {
           List<String[]> impRows = new ArrayList<>();
           for (ImpactMetricDelta d : latestImpact.metrics()) {
@@ -423,25 +459,16 @@ public class MerchantReportService {
         }
         if (latestImpact.forecastVsActual() != null) {
           var fva = latestImpact.forecastVsActual();
-          pdf.paragraph(fva.comparable()
-              ? String.format(Locale.ROOT,
-                  "Forecast vs Actual: Original 30d Forecast %s | Observed Post %s | Error %s (Model v%s).",
-                  formatInr(fva.originalForecastInr()), formatInr(fva.observedPostResultInr()),
-                  formatInr(fva.forecastErrorInr()), safeAscii(orNa(fva.modelVersion())))
-              : "Forecast vs Actual: Not comparable (" + safeAscii(orNa(fva.explanation())) + ")", TEXT_DARK);
+          pdf.paragraph("Forecast comparison: " + safeAscii(orNa(fva.explanation())), TEXT_DARK);
         }
       }
 
       // Weekly Intelligence Digest
-      pdf.sectionHeading("Weekly Intelligence Review");
-      pdf.bullet("Freshness: " + safeAscii(weekly.dataFreshnessLabel()) + " | Approved actions: " + weekly.approvedOrCompletedCount());
-      if (weekly.periodComparison() != null && weekly.periodComparison().availabilityNote() != null) {
-        pdf.bullet("Period comparison: " + safeAscii(weekly.periodComparison().availabilityNote()));
-      }
+      pdf.bullet("Approved or completed actions in this workspace: " + weekly.approvedOrCompletedCount());
 
       // I. Suggested Next Steps
       pdf.sectionHeading("I. Suggested Next Steps");
-      if (weekly.recommendedNextAction() != null) {
+      if (!stale && weekly.recommendedNextAction() != null) {
         pdf.calloutBox(
             "Primary Next Action (" + safeAscii(weekly.recommendedNextAction().category()) + "): "
                 + safeAscii(weekly.recommendedNextAction().title()) + " - "
@@ -459,7 +486,7 @@ public class MerchantReportService {
 
       // J. Methodology & Limitations
       pdf.sectionHeading("J. Methodology & Limitations");
-      String modelVer = latestRec != null ? orNa(latestRec.modelVersion()) : "2.1.0";
+      String modelVer = latestRec != null ? orNa(latestRec.modelVersion()) : "N/A";
       pdf.alignedTable(
           new String[] {"Governance / Quality Item", "Observed Value / Disclosure"},
           new float[] {195f, 320f},
@@ -470,22 +497,17 @@ public class MerchantReportService {
               new String[] {"Missing Data Counters",
                   String.format(Locale.ROOT, "Missing timestamps: %d | Missing settled_at: %d | Invalid amounts: %d | Duplicates: %d",
                       f.missingTimestampCount(), f.missingSettledAtCount(), f.invalidAmountCount(), f.duplicateTransactionCount())},
-              new String[] {"Provider Attribution Coverage",
+              new String[] {"Provider coverage (successful value)",
                   formatPct(mix.providerAttributionCoveragePct()) + " classified; " + formatPct(mix.unknownProviderSharePct()) + " UNKNOWN"},
               new String[] {"Synthetic / Prototype Label",
                   isSynthetic
                       ? "SYNTHETIC_DEMONSTRATION_DATA (trained & demonstrated on synthetic merchant cohorts)"
                       : "UPLOADED_WORKSPACE_LEDGER (ML trained on synthetic cohorts; zero live Paytm MID calls)"},
-              new String[] {"PII & Compliance Guarantee",
-                  "Zero customer names, phone numbers, VPAs, account IDs, or raw reference IDs are exported in this PDF."}
+              new String[] {"Settlement and ticket amounts",
+                  "Pending payouts exclude fees and discrepancies. Impact ticket averages include all attempts."}
           ));
 
-      pdf.sectionHeading("How to read this report");
-      pdf.paragraph("This is a consented batch snapshot. It describes uploaded payment records at the time shown on the cover; it does not monitor live transactions.", TEXT_DARK);
-      pdf.bullet("Observed values come from the uploaded ledger and backend calculations. Missing source fields are reported as unavailable.");
-      pdf.bullet("Forecasts, opportunity scores, and MDR scenarios are model estimates or explicit assumptions. They are not guaranteed revenue or live pricing terms.");
-      pdf.bullet("An internal engagement status is not merchant approval. Any product action requires a separate merchant decision and an observed follow-up ledger to assess impact.");
-      pdf.calloutBox("DECISION STANDARD: Review data quality and model reliability before acting. Unsupported profiles receive no automatic product recommendation.", BG_LIGHT, NAVY);
+      pdf.calloutBox("Review model reliability before acting. Forecasts and fee scenarios are estimates. Only a merchant can approve an action.", BG_LIGHT, NAVY);
 
       pdf.finishWithPageNumbers();
       doc.save(baos);
@@ -493,6 +515,17 @@ public class MerchantReportService {
     } catch (IOException ex) {
       throw new IllegalStateException("Failed to render PDF report.", ex);
     }
+  }
+
+  private static boolean matchesLedger(CopilotRecommendationResponse rec, CopilotService.LedgerMetrics ledger,
+      MerchantFeatures features) {
+    var history = rec.historicalComparison();
+    return (history == null || (history.priorTxCount() == features.priorWindowTxCount()
+        && history.recentTxCount() == features.recentWindowTxCount()))
+        && rec.monthlyUpiVolume() != null && ledger.monthlyUpiVolume().compareTo(rec.monthlyUpiVolume()) == 0
+        && rec.largeUpiVolume() != null && ledger.largeUpiVolume().compareTo(rec.largeUpiVolume()) == 0
+        && rec.atRiskVolume() != null && ledger.atRiskVolume().compareTo(rec.atRiskVolume()) == 0
+        && ledger.atRiskCount() == rec.atRiskCount() && ledger.largeUpiCount() == rec.largeUpiCount();
   }
 
   private String formatWindow(LocalDateTime start, LocalDateTime end, int observedDays) {
@@ -519,7 +552,8 @@ public class MerchantReportService {
   private String formatMetric(BigDecimal val, String unit) {
     if (val == null) return "N/A";
     String u = unit == null ? "" : unit.toUpperCase(Locale.ROOT);
-    if ("INR".equals(u) || "CURRENCY".equals(u)) return formatInr(val);
+    if ("TXNS".equals(u)) return val.stripTrailingZeros().toPlainString();
+    if ("INR".equals(u) || "INR/DAY".equals(u) || "CURRENCY".equals(u)) return formatInr(val);
     if ("%".equals(u) || "PCT".equals(u)) return String.format(Locale.ROOT, "%.2f%%", val.doubleValue());
     if ("HOURS".equals(u) || "HRS".equals(u)) return String.format(Locale.ROOT, "%.2f hrs", val.doubleValue());
     return val.toPlainString();
@@ -527,11 +561,6 @@ public class MerchantReportService {
 
   private String orNa(String s) {
     return (s == null || s.isBlank()) ? "N/A" : s;
-  }
-
-  private String truncate(String s, int max) {
-    if (s == null) return "";
-    return s.length() <= max ? s : s.substring(0, Math.max(0, max - 3)) + "...";
   }
 
   private static String safeAscii(String input) {
@@ -547,11 +576,6 @@ public class MerchantReportService {
         .trim();
   }
 
-  private boolean isConsumerOutgoing(Transaction t) {
-    if (t == null || t.getPaymentChannel() == null) return false;
-    String ch = t.getPaymentChannel().toUpperCase(Locale.ROOT);
-    return ch.endsWith("_PAID") || ch.endsWith("_DEBIT");
-  }
 
   /**
    * Stateful PDFBox page composer handling clean white layouts, navy headings,
@@ -614,7 +638,6 @@ public class MerchantReportService {
 
     void drawTopBanner(
         String merchantName,
-        String merchantId,
         String period,
         String freshness,
         boolean isSynthetic) throws IOException {
@@ -640,11 +663,11 @@ public class MerchantReportService {
 
       cs.setFont(bold, 8.5f);
       cs.setNonStrokingColor(TEXT_DARK);
-      drawText("Merchant: " + truncateStr(merchantName, 32) + " | ID: " + truncateStr(merchantId, 28), MARGIN_X + 10f, y - 48f);
+      drawText("Merchant: " + truncateStr(merchantName, 48), MARGIN_X + 10f, y - 48f);
 
       cs.setFont(regular, 8f);
       cs.setNonStrokingColor(TEXT_MUTED);
-      drawText("Period: " + truncateStr(period, 42) + " | Generated: " + LocalDateTime.now().format(TS_FMT), MARGIN_X + 10f, y - 60f);
+      drawText("Period: " + period + " | Generated: " + LocalDateTime.now().format(TS_FMT), MARGIN_X + 10f, y - 60f);
       drawText(truncateStr(freshness, 92), MARGIN_X + 10f, y - 70f);
 
       if (isSynthetic) {
@@ -666,7 +689,7 @@ public class MerchantReportService {
     }
 
     void sectionHeading(String title) throws IOException {
-      ensureSpace(28f);
+      ensureSpace(68f);
       y -= 4f;
       cs.setNonStrokingColor(NAVY);
       cs.setFont(bold, 10.5f);

@@ -56,6 +56,20 @@ class MerchantImpactMeasurementServiceTest {
   }
 
   @Test
+  void pendingBalanceMatchesReconciliationAfterFeesAndExcludesDiscrepancies() {
+    LocalDateTime time = LocalDateTime.of(2026, 12, 1, 10, 0);
+    List<Transaction> ledger = List.of(
+        new Transaction("M-1", "P1", "Buyer", "UPI", "UPI", new BigDecimal("1200.00"),
+            new BigDecimal("22.20"), BigDecimal.ZERO, "SUCCESS", null, "PENDING_SETTLEMENT", null, time, null),
+        new Transaction("M-1", "D1", "Buyer", "UPI", "UPI", new BigDecimal("500.00"),
+            BigDecimal.ZERO, new BigDecimal("490.00"), "SUCCESS", null, "DISCREPANCY", null, time, null));
+    var pending = ReconciliationService.pendingSettlement(ledger);
+    assertThat(pending.count()).isEqualTo(1);
+    assertThat(pending.netAmount()).isEqualByComparingTo("1177.80");
+    assertThat(svc.computePeriodMetrics(ledger).pendingSettlementInr()).isEqualByComparingTo(pending.netAmount());
+  }
+
+  @Test
   void baselineHandlesMissingSettlementMetricsWithoutInventingZeros() {
     LocalDateTime now = LocalDateTime.now();
     CopilotRecommendation rec = sampleRec(now, new BigDecimal("110000.00"));

@@ -39,6 +39,20 @@ public class ReconciliationService {
     return getReconciliationReport(Transaction.DEFAULT_DEMO_MERCHANT_ID);
   }
 
+  record PendingSettlement(long count, BigDecimal netAmount) {}
+
+  static PendingSettlement pendingSettlement(List<Transaction> ledger) {
+    long count = 0;
+    BigDecimal amount = BigDecimal.ZERO;
+    for (Transaction tx : ledger) {
+      if (tx.awaitingSettlement()) {
+        count++;
+        amount = amount.add(tx.pendingNetAmount());
+      }
+    }
+    return new PendingSettlement(count, amount);
+  }
+
   public ReconciliationResponse getReconciliationReport(String merchantId) {
     String mid = (merchantId == null || merchantId.isBlank())
         ? Transaction.DEFAULT_DEMO_MERCHANT_ID
@@ -47,7 +61,7 @@ public class ReconciliationService {
         repo.findByMerchantIdAndStatusIgnoreCaseOrderByTransactionTimeDesc(mid, STATUS_SUCCESS);
 
     long settledCount = countBySettlement(successful, SETTLEMENT_SETTLED);
-    long pendingCount = countBySettlement(successful, SETTLEMENT_PENDING);
+    var pending = pendingSettlement(successful);
     long unmatchedCount = countBySettlement(successful, SETTLEMENT_UNMATCHED);
     long discrepancyCount = countBySettlement(successful, SETTLEMENT_DISCREPANCY);
 
@@ -55,11 +69,6 @@ public class ReconciliationService {
     BigDecimal totalFees = sum(successful, t -> safe(t.getFeeAmount()));
     BigDecimal expectedNet = grossTotal.subtract(totalFees).setScale(2, RoundingMode.HALF_UP);
     BigDecimal actualSettled = sum(successful, t -> safe(t.getSettledAmount()));
-
-    BigDecimal pendingAmount = successful.stream()
-        .filter(t -> SETTLEMENT_PENDING.equalsIgnoreCase(t.getSettlementStatus()))
-        .map(this::expectedNetFor)
-        .reduce(BigDecimal.ZERO, BigDecimal::add);
 
     BigDecimal unmatchedAmount = successful.stream()
         .filter(t -> SETTLEMENT_UNMATCHED.equalsIgnoreCase(t.getSettlementStatus()))
@@ -78,14 +87,14 @@ public class ReconciliationService {
     SettlementSummary summary = new SettlementSummary(
         successful.size(),
         settledCount,
-        pendingCount,
+        pending.count(),
         unmatchedCount,
         discrepancyCount,
         grossTotal,
         totalFees,
         expectedNet,
         actualSettled,
-        pendingAmount,
+        pending.netAmount(),
         unmatchedAmount,
         discrepancyGap,
         reconciledRate

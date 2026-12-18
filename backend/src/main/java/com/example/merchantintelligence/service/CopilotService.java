@@ -781,7 +781,7 @@ public class CopilotService {
     return ownerSub;
   }
 
-  private LedgerMetrics computeLedgerMetrics(List<Transaction> collections) {
+  LedgerMetrics computeLedgerMetrics(List<Transaction> collections) {
     List<Transaction> successful = collections.stream()
         .filter(t -> "SUCCESS".equalsIgnoreCase(t.getStatus()))
         .toList();
@@ -903,7 +903,7 @@ public class CopilotService {
     }
   }
 
-  private record LedgerMetrics(
+  record LedgerMetrics(
       BigDecimal monthlyUpiVolume,
       boolean eligibleAbove1L,
       long largeUpiCount,

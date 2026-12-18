@@ -1016,7 +1016,7 @@ function renderTransparencyPanel(modelInfo, latestRec) {
       <div class="copilot-kpi">
         <small>Workspace ML Telemetry</small>
         <strong style="font-size:14px;">${latestRec ? escapeHtml(latestRec.mlSegment || "CLASSIFIED") : "Not run yet"}</strong>
-        <small>${latestRec ? `Conf ${(Number(latestRec.confidenceScore || 0) * 100).toFixed(1)}% · SVM ${Number(latestRec.anomalyScore || 0).toFixed(3)}` : "Awaiting run"}</small>
+        <small>${latestRec ? `${escapeHtml(reportReliability(latestRec))} · SVM ${Number(latestRec.anomalyScore || 0).toFixed(3)}` : "Awaiting run"}</small>
       </div>
     </div>
     <div style="margin-bottom:8px;">
@@ -1164,11 +1164,8 @@ function categoryFriendlyLabel(cat) {
   }
 }
 
-function evidenceStrengthLabel(confidenceScore) {
-  const score = Number(confidenceScore || 0);
-  if (score >= 0.75) return "Strong evidence";
-  if (score >= 0.5) return "Moderate evidence";
-  return "Limited evidence";
+function reportReliability(rec) {
+  return friendlyReliabilityLabel(rec.reliabilityStatus || rec.dataQuality?.modelReliability);
 }
 
 function decisionBadge(status) {
@@ -1352,7 +1349,7 @@ function renderEvidenceCard(rec) {
   card.classList.remove("hidden");
 
   if (badge) {
-    badge.textContent = evidenceStrengthLabel(rec.confidenceScore);
+    badge.textContent = reportReliability(rec);
     badge.className = "badge badge-neutral";
   }
 
@@ -3012,7 +3009,7 @@ function renderPaymentMixCard(report) {
 
   body.innerHTML = `
     <div class="copilot-metrics" style="margin-bottom:10px;">
-      <div><small>Paytm Share (Classified)</small><strong>${escapeHtml(paytmShareTxt)}</strong></div>
+      <div><small>Paytm share of classified value</small><strong>${escapeHtml(paytmShareTxt)}</strong></div>
       <div><small>Other-Provider Share</small><strong>${report.otherProviderSharePct != null ? `${Number(report.otherProviderSharePct).toFixed(1)}%` : "N/A"}</strong></div>
       <div><small>Unknown Provider</small><strong>${Number(report.unknownProviderSharePct || 0).toFixed(1)}%</strong></div>
       <div><small>Avg Ticket Size</small><strong>${fmtInrOrNa(report.avgTicketInr)}</strong></div>
@@ -3152,7 +3149,7 @@ function renderWeeklyReviewCard(weekly) {
     <div class="copilot-metrics" style="margin-bottom:10px;">
       <div><small>Observed Window</small><strong>${weekly.observedDays || 0} days (${acc.transactionCount || 0} txns)</strong></div>
       <div><small>Success / Failure</small><strong>${Number(acc.successRatePct || 0).toFixed(1)}% / ${Number(acc.failureRatePct || 0).toFixed(1)}%</strong></div>
-      <div><small>Paytm Share</small><strong>${mix.paytmShareAvailable && mix.paytmSharePct != null ? `${Number(mix.paytmSharePct).toFixed(1)}%` : "Unavailable"}</strong></div>
+      <div><small>Paytm share of classified value</small><strong>${mix.paytmShareAvailable && mix.paytmSharePct != null ? `${Number(mix.paytmSharePct).toFixed(1)}%` : "Unavailable"}</strong></div>
       <div><small>Approved Actions</small><strong>${weekly.approvedOrCompletedCount || 0}</strong></div>
     </div>
     <div class="weekly-summary-grid">

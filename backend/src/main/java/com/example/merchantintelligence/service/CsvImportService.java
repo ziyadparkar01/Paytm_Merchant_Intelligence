@@ -369,7 +369,7 @@ public class CsvImportService {
     for (Transaction tx : parsed) {
       if (takenElsewhere.contains(tx.getReferenceId())) {
         String scopedRef = truncate(tag + tx.getReferenceId(), 64);
-        updated.add(new Transaction(
+        Transaction scoped = new Transaction(
             tx.getMerchantId(),
             scopedRef,
             tx.getCustomerLabel(),
@@ -384,7 +384,14 @@ public class CsvImportService {
             tx.getSettlementBatchId(),
             tx.getTransactionTime(),
             tx.getSettledAt()
-        ));
+        );
+        scoped.setPaymentProvider(tx.getPaymentProvider());
+        scoped.setProviderSource(tx.getProviderSource());
+        scoped.setProviderClassificationConfidence(tx.getProviderClassificationConfidence());
+        scoped.setPaymentFlow(tx.getPaymentFlow());
+        scoped.setMerchantCategory(tx.getMerchantCategory());
+        scoped.setMerchantLocationTier(tx.getMerchantLocationTier());
+        updated.add(scoped);
       } else {
         updated.add(tx);
       }

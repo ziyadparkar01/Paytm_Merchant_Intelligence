@@ -221,10 +221,10 @@ public class MerchantImpactMeasurementService {
 
       String sStatus = tx.getSettlementStatus() == null
           ? "" : tx.getSettlementStatus().trim().toUpperCase(Locale.ROOT);
-      if ("PENDING_SETTLEMENT".equals(sStatus) || "DISCREPANCY".equals(sStatus)) {
-        pendingSettlement = pendingSettlement.add(amt);
+      if (tx.awaitingSettlement()) {
+        pendingSettlement = pendingSettlement.add(tx.pendingNetAmount());
         settlementObserved = true;
-      } else if ("SETTLED".equals(sStatus)) {
+      } else if (isSuccess && ("SETTLED".equals(sStatus) || "DISCREPANCY".equals(sStatus))) {
         settlementObserved = true;
       }
       if (isSuccess && tx.getSettledAt() != null && tx.getTransactionTime() != null

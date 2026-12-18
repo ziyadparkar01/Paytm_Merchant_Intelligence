@@ -21,6 +21,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -70,6 +72,7 @@ class ImpactWorkflowAndControllerTest {
   void panelFollowUpMeasuresOnlyTheNewBatchAfterDecemberActivation() throws Exception {
     String owner = "panel-follow-up";
     String auth = createAuthedUser(owner, "panel@example.invalid", "USER_panel_followup", true);
+    userRepository.findByGoogleSub(owner).orElseThrow().switchActiveMerchant("USER_panel_followup", "Electronics Demo");
     Path files = Path.of("../output/downloads");
     var before = new MockMultipartFile("file", "before.csv", "text/csv",
         Files.readAllBytes(files.resolve("Paytm_Merchant_Intelligence_Panel_Demo.csv")));
@@ -95,18 +98,65 @@ class ImpactWorkflowAndControllerTest {
         .andExpect(status().isOk()).andExpect(jsonPath("$.comparability.status").value("INVALID_COMPARISON"))
         .andExpect(jsonPath("$.metrics").isEmpty());
 
+    assertPanelDashboard(auth);
+    assertThat(panelPdf(auth, "invalid"))
+        .contains("INVALID_COMPARISON", "Post-intervention ledger ends on or before")
+        .doesNotContain("102 txns", "434,265.00");
+
     var after = new MockMultipartFile("file", "after.csv", "text/csv",
         Files.readAllBytes(files.resolve("Paytm_Merchant_Intelligence_Post_Intervention_Demo.csv")));
     var upload = mockMvc.perform(multipart(base + "/impact/upload").file(after).header("Authorization", auth))
         .andExpect(status().isOk()).andExpect(jsonPath("$.insertedCount").value(72))
         .andExpect(jsonPath("$.rejectedCount").value(0)).andReturn();
     String batch = objectMapper.readTree(upload.getResponse().getContentAsString()).get("batchId").asText();
+    assertThat(panelPdf(auth, "pending")).contains(batch, "Select Measure Before/After Impact")
+        .doesNotContain("INVALID_COMPARISON");
     mockMvc.perform(post(base + "/impact/measure").param("batchId", batch).header("Authorization", auth))
         .andExpect(status().isOk()).andExpect(jsonPath("$.comparability.status").value("VALID"))
         .andExpect(jsonPath("$.baseline.transactionCount").value(72))
         .andExpect(jsonPath("$.intervention.postBatchId").value(batch))
         .andExpect(jsonPath("$.interpretation.overallHeadline").value(org.hamcrest.Matchers.startsWith("Synthetic simulation")))
         .andExpect(jsonPath("$.metrics").isNotEmpty());
+    assertPanelDashboard(auth);
+    assertThat(panelPdf(auth, "measured"))
+        .contains(batch, "Comparability Status VALID", "Synthetic simulation only",
+            "INR 398,033.00", "91.67%", "INR 10,694.00")
+        .doesNotContain("INVALID_COMPARISON", "INSUFFICIENT_DATA");
+  }
+
+  private void assertPanelDashboard(String auth) throws Exception {
+    mockMvc.perform(get("/api/dashboard").header("Authorization", auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.totalTransactions").value(72))
+        .andExpect(jsonPath("$.successfulTransactions").value(60))
+        .andExpect(jsonPath("$.failedTransactions").value(12))
+        .andExpect(jsonPath("$.totalTransactionValue").value(348374.0))
+        .andExpect(jsonPath("$.successRate").value(83.3));
+    mockMvc.perform(get("/api/reconciliation").header("Authorization", auth))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.summary.pendingSettlementCount").value(2))
+        .andExpect(jsonPath("$.summary.pendingSettlementAmount").value(7999.0));
+    mockMvc.perform(get("/api/copilot/payment-mix").header("Authorization", auth))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.paytmPaymentSharePct").value(43.18));
+    mockMvc.perform(get("/api/copilot/weekly-summary").header("Authorization", auth))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.paymentMix.paytmSharePct").value(43.18));
+  }
+
+  private String panelPdf(String auth, String stage) throws Exception {
+    byte[] bytes = mockMvc.perform(get("/api/copilot/report/export").header("Authorization", auth))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+    String destination = System.getProperty("panel.impact.report.dir");
+    if (destination != null) {
+      Files.write(Files.createDirectories(Path.of(destination)).resolve(stage + ".pdf"), bytes);
+    }
+    try (var doc = Loader.loadPDF(bytes)) {
+      String text = new PDFTextStripper().getText(doc).replaceAll("\\s+", " ");
+      assertThat(text).contains("SYNTHETIC DEMONSTRATION DATA", "72 txns", "83.3% success", "16.7% failure", "60 success, 12 failed",
+          "INR 348,374.00", "INR 456,941.00", "12 failed / 54 attempts", "INR 7,999.00", "2 pending",
+          "Paytm share of classified value 43.2%", "INR 108,567.00", "INR 70,568.55", "Scenario assumes 65%")
+          .doesNotContain("Confidence 100.0%", "80% band:", "PANEL-SYN-", "SIM-POST-");
+      return text;
+    }
   }
 
   @Test

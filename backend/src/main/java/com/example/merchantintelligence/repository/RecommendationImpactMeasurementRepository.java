@@ -9,8 +9,8 @@ import org.springframework.transaction.annotation.Transactional;
 public interface RecommendationImpactMeasurementRepository
     extends JpaRepository<RecommendationImpactMeasurement, Long> {
 
-  Optional<RecommendationImpactMeasurement> findFirstByRecommendationIdAndOwnerSubOrderByMeasuredAtDesc(
-      Long recommendationId, String ownerSub);
+  Optional<RecommendationImpactMeasurement> findFirstByRecommendationIdAndOwnerSubAndPostBatchIdOrderByMeasuredAtDescIdDesc(
+      Long recommendationId, String ownerSub, String postBatchId);
 
   List<RecommendationImpactMeasurement> findByMerchantIdAndOwnerSubOrderByMeasuredAtDesc(
       String merchantId, String ownerSub);
