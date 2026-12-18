@@ -1,5 +1,7 @@
 # Paytm Merchant Intelligence
 
+[![License MIT](https://img.shields.io/badge/License-MIT-0962cc)](LICENSE)
+
 **Which payments are failing, what can the merchant do, and did anything change afterward?** This copilot turns a payment statement into an action the merchant can review, approve or decline, then measure against a later statement.
 
 ![The synthetic electronics ledger in time order. Each bar is one UPI attempt, with height proportional to the amount. 60 succeeded and 12 failed.](docs/readme/ledger.svg)
@@ -339,3 +341,9 @@ mvn compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
 The prototype can show **where payments failed**, **which response it suggests** and **what changed afterward**. A pilot would need consented merchant histories, verified commercial terms and a comparison group to estimate how much volume an action actually retained. The most useful measures would be high-ticket success rate, Paytm’s share of identified successful value, provider coverage and the rate of unsuitable recommendations.
 
 [One-page idea](docs/ONE_PAGE_HACKATHON_IDEA.md) · [Hackathon case study](docs/FINAL_HACKATHON_CASE_STUDY.md) · [Sample datasets](demo-data/) · [Model manifest](backend/src/main/resources/ml/model-manifest-v2.1.0.json)
+
+## License and attribution
+
+© 2026 Ziyad Parkar. The original code and documentation are available under the [MIT License](LICENSE). You may use, modify and distribute them, including commercially, provided you retain the copyright and permission notices in copies or substantial portions.
+
+This is an independent hackathon prototype. The MIT License grants no rights to the Paytm name or [logo](frontend/assets/README.md). Third-party libraries retain their own licenses.
