@@ -12,6 +12,7 @@ const workspaceCss = fs.readFileSync(path.join(ROOT, "workspace.css"), "utf8");
 
 test("workspace layout keeps every view reachable and has responsive navigation", () => {
   assert.match(indexHtml, /href="workspace\.css"/);
+  assert.match(indexHtml, /href="reference-theme\.css"/);
   for (const section of ["MERCHANT WORKSPACE", "AI COPILOT", "MORE TOOLS"]) {
     assert.ok(indexHtml.includes(section));
   }
