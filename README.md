@@ -8,12 +8,14 @@
 
 <p align="center">
   <a href="https://paytmmerchantintelligence-frontend.vercel.app/"><strong>Open the app</strong></a> &nbsp; · &nbsp;
-  <a href="demo-data/merchants/panel_demo_electronics.csv">Sample CSV</a> &nbsp; · &nbsp;
-  <a href="docs/readme/example-report.pdf">Example PDF</a> &nbsp; · &nbsp;
+  <a href="output/downloads/Paytm_Merchant_Intelligence_Panel_Demo.csv">Hero Demo CSV</a> &nbsp; · &nbsp;
+  <a href="output/downloads/Paytm_Merchant_Intelligence_Post_Intervention_Demo.csv">Follow-Up CSV</a> &nbsp; · &nbsp;
+  <a href="output/presentations/Paytm-Merchant-Intelligence.pdf">Pitch Deck PDF</a> &nbsp; · &nbsp;
+  <a href="docs/readme/example-report.pdf">Sample Report PDF</a> &nbsp; · &nbsp;
   <a href="#run-locally">Run locally</a>
 </p>
 
-[Merchant journey](#merchant-journey) · [Demo](#try-the-demo) · [Architecture](#architecture) · [Machine learning](#machine-learning) · [API](#api-reference) · [Reproduce the results](#reproduce-the-results)
+[Problem & Capture/Hold](#win-the-merchants-payment-mix) · [Merchant journey](#merchant-journey) · [Demo](#try-the-demo) · [Architecture](#architecture) · [Machine learning](#machine-learning) · [API](#api-reference) · [Reproduce](#reproduce-the-results) · [60-day pilot](#what-a-pilot-would-need-to-prove)
 
 ## Win the merchant’s payment mix
 
@@ -27,11 +29,18 @@ An electronics shop sees an **83.3% payment success rate**. That average hides a
 
 **For the merchant**, this narrows the investigation to large QR checkouts. A timeout calls for a different response from a credit or payment limit. The ledger cannot tell us whether a buyer retried, paid cash or left.
 
-**For Paytm**, the question is how much of the merchant’s business it handles and whether that share changes after an intervention. All 72 attempts used UPI, yet two providers processed them.
+**For Paytm**, this separates **Capture** (winning rival high-ticket volume) from **Hold** (protecting Paytm payments and tracking share movement over time). All 72 attempts used UPI across `48` QR and `24` PG Checkout flows, with `100%` of failures on QR above ₹2,000:
+
+| Lens | What the demo ledger shows | Observed breakdown |
+| --- | --- | --- |
+| **Capture (Acquisition)** | 7 failed attempts on other UPI providers (**₹64,874**) + **₹1,97,943 (56.82%)** successful value outside Paytm | 4 `BANK_TIMEOUT`, 3 `UPI_LIMIT_EXCEEDED` (all QR) |
+| **Hold (Retention)** | 5 failed attempts on Paytm (**₹43,693**) + in-statement `shareTrend` monitor (`STABLE`, `-4.09 pp`) | 4 `BANK_TIMEOUT`, 1 `UPI_LIMIT_EXCEEDED` (all QR) |
+| **Root-Cause Actioning** | Separates bank timeouts from buyer limit failures before suggesting products | Reliability review for 8 timeouts (**₹81,750**); eligible EMI/card review for 4 limits (**₹26,817**); check **₹7,999** pending settlements |
+| **Zero-MDR Kirana Filter** | Tested on [paytm_kirana_exempt.csv](demo-data/paytm_kirana_exempt.csv) (144 QR/Soundbox txns, ₹280.04 avg, ₹489.26 max) | Both Copilot & Growth Desk return `NO_ACTION_REQUIRED` |
 
 ![Paytm accounts for 41.67% of attempts and 43.18% of successful value. Other providers account for the rest.](docs/readme/provider-mix.svg)
 
-The [PDF report](docs/readme/example-report.pdf) shows Paytm’s share **by count** (30 of 72 attempts, rounded to 41.7%). [Payment Mix](backend/src/main/java/com/example/merchantintelligence/service/PaymentMixAnalyticsService.java) also computes share **by successful value** (₹1,50,431 of ₹3,48,374). The sample identifies every provider. With partial attribution, the value calculation uses only identified successful payments and withholds the share below 30% coverage.
+The [PDF report](docs/readme/example-report.pdf) shows Paytm’s share **by count** (30 of 72 attempts, rounded to 41.7%). [Payment Mix](backend/src/main/java/com/example/merchantintelligence/service/PaymentMixAnalyticsService.java) also computes share **by successful value** (**₹1,50,431 of ₹3,48,374 = 43.18%**) and exposes a first-class **`shareTrend`** signal (`DECLINING`, `STABLE`, `IMPROVING`, or `INSUFFICIENT_DATA`) that only fires with at least 10 dated receipts and ≥50% explicit provider coverage in both halves. Capture and Hold amounts are strictly labeled as **observed failed attempts**, never guaranteed recoverable revenue, and benefit estimates disclose **25% Conservative (₹27,141.75)**, **50% Base (₹54,283.50)**, and **65% Optimistic (₹70,568.55)** scenarios rather than a single forecast.
 
 > **Prototype scope**
 >
@@ -65,26 +74,26 @@ flowchart TD
 ### Try the demo
 
 1. **Start with an empty workspace.** [Open the app](https://paytmmerchantintelligence-frontend.vercel.app/) and sign in with Google, or [run locally](#run-locally) and select **Continue in Synthetic Demo Mode**. Existing transactions can change the results.
-2. **Start analysis.** Grant consent for ledger analysis, aggregate AI processing and recommendations. Upload the [electronics CSV](output/downloads/Paytm_Merchant_Intelligence_Panel_Demo.csv).
-3. **Select Analyze Business & Recommend.** In **Review insights**, look for the 12 failed payments and ₹7,999 still pending settlement. Those two figures describe different stages of a payment.
-4. **Decide & track.** In the [example run](docs/readme/example-report.pdf), the model identified high-ticket retention and suggested reviewing UPI or credit EMI with **low confidence**. Check the failure reasons before deciding. EMI alone would leave the eight bank timeouts unexplained.
-5. **Download analysis PDF.** The report preserves the evidence, model version, limitations and decision status. You can export while the decision is pending.
-
-For a **simulated comparison** in a demo workspace, approve an eligible action and simulate activation. Under **Decide & track → C**, upload the [synthetic follow-up CSV](output/downloads/Paytm_Merchant_Intelligence_Post_Intervention_Demo.csv) and select **Measure Before/After Impact**. Its first payment is on 19 December 2026 at 10:24. For later activations, regenerate it from the project root using the actual activation time, for example `python3 scripts/generate_panel_demo.py --activated-at 2026-12-20T14:30:00`. This replaces the follow-up file with 28 days of simulated payments starting the next day. Keep synthetic files out of real workspaces. For real measurements, collect actual transactions after activation.
+2. **Start analysis.** Grant explicit DPDP consent (ledger analysis, anonymized telemetry, recommendations). Upload the [hero electronics CSV](output/downloads/Paytm_Merchant_Intelligence_Panel_Demo.csv) (identical copy at [panel_demo_electronics.csv](demo-data/merchants/panel_demo_electronics.csv)).
+3. **Select Analyze Business & Recommend.** In **Review insights**, inspect the **Capture vs. Hold** split (`₹64,874` rival vs `₹43,693` Paytm), the **12** high-ticket QR failures (**8 `BANK_TIMEOUT` = ₹81,750**, **4 `UPI_LIMIT_EXCEEDED` = ₹26,817**), and **₹7,999** pending settlement. Copilot, Growth Desk, and the PDF read from one shared decision ledger so numbers never conflict.
+4. **Decide & track.** Review the **Conservative / Base / Optimistic** scenarios (`25% / 50% / 65%`), then **Approve → Activate → Complete** an action. To run the simulated comparison, open **Decide & track → C**, upload [Paytm_Merchant_Intelligence_Post_Intervention_Demo.csv](output/downloads/Paytm_Merchant_Intelligence_Post_Intervention_Demo.csv) (72 synthetic transactions spanning `2027-01-02` to `2027-01-29` so every row falls after activation), and click **Measure Before/After Impact**. The equal-duration `28d vs 28d` check passes (`VALID`) and shows simulated **Paytm share `43.18% → 58.79%`**, **success `83.33% → 91.67%`**, and **failed value `₹1,08,567 → ₹39,256`** — always disclosed as synthetic simulation, never real-world causality.
+5. **Contrast & export PDF.** Export the **3-page analysis PDF** preserving evidence, reliability warnings, scenarios, and decision status. To verify zero-MDR filtering, test [paytm_kirana_exempt.csv](demo-data/paytm_kirana_exempt.csv) in a clean workspace and confirm both Copilot and Growth Desk return `NO_ACTION_REQUIRED`. Keep synthetic files out of real merchant workspaces.
 
 <details>
-<summary>More scenarios and what to examine</summary>
+<summary>Judge demo CSVs vs. backend test fixtures</summary>
 
-| Sample | Question to ask |
+Only the three judge-demo CSV scenarios live in `demo-data/` and `output/downloads/` (see [demo-data/README.md](demo-data/README.md)):
+
+| CSV | Purpose |
 | --- | --- |
-| [Unknown provider](demo-data/merchants/unknown_provider.csv) | Can the app attribute Paytm share when the statement omits provider names? |
-| [Settlement delay](demo-data/merchants/settlement_delay.csv) | Which collections succeeded but still need reconciliation? |
-| [High volume, low Paytm share](demo-data/merchants/high_volume_low_paytm.csv) | How much of the identified volume goes through another provider? |
-| [Healthy merchant](demo-data/merchants/no_action_required.csv) | Is there enough evidence to justify a change? |
-| [Deterioration before](demo-data/interventions/deterioration_before.csv) and [after](demo-data/interventions/deterioration_after.csv) | Can a later period show a worse result? |
-| [Sparse follow-up](demo-data/interventions/insufficient_data_after.csv) | Does the later file support a meaningful comparison? |
+| [Paytm_Merchant_Intelligence_Panel_Demo.csv](output/downloads/Paytm_Merchant_Intelligence_Panel_Demo.csv) | **Before (Hero Electronics Shop):** 72 txns, 12 high-ticket QR failures (`>₹2,000`), 43.18% Paytm share |
+| [Paytm_Merchant_Intelligence_Post_Intervention_Demo.csv](output/downloads/Paytm_Merchant_Intelligence_Post_Intervention_Demo.csv) | **After (Simulated Follow-Up):** 72 txns (`2027-01-02`–`2027-01-29`), equal 28-day window for Step C |
+| [paytm_kirana_exempt.csv](demo-data/paytm_kirana_exempt.csv) | **Zero-MDR Kirana Contrast:** 144 low-ticket QR/Soundbox txns (`NO_ACTION_REQUIRED`) |
 
-The **Explore Demo Datasets** gallery loads scenarios through the backend. Some gallery downloads use repository-relative links that may be unavailable on a frontend-only deployment. The CSV links above work from the repository.
+All additional synthetic edge-case fixtures used by the automated suite are maintained under [backend/src/test/resources/fixtures/](backend/src/test/resources/fixtures/):
+- [Unknown provider](backend/src/test/resources/fixtures/merchants/unknown_provider.csv), [Settlement delay](backend/src/test/resources/fixtures/merchants/settlement_delay.csv), [High volume, low Paytm share](backend/src/test/resources/fixtures/merchants/high_volume_low_paytm.csv), [Healthy merchant](backend/src/test/resources/fixtures/merchants/no_action_required.csv)
+- [Deterioration before](backend/src/test/resources/fixtures/interventions/deterioration_before.csv) & [after](backend/src/test/resources/fixtures/interventions/deterioration_after.csv), [Sparse follow-up](backend/src/test/resources/fixtures/interventions/insufficient_data_after.csv) (`INSUFFICIENT_DATA` gate)
+- [Illustrative rate card CSV](backend/src/test/resources/fixtures/commercial/mdr_illustrative_rate_card.csv) for MDR rate-card governance tests
 
 </details>
 
@@ -134,7 +143,7 @@ flowchart TB
 
 | Layer | How it works |
 | --- | --- |
-| [Frontend](frontend/) | [HTML views](frontend/index.html) use hash navigation. [app.js](frontend/app.js) handles uploads, API requests and charts. [i18n.js](frontend/i18n.js) contains English, Hindi and Kannada translations. |
+| [Frontend](frontend/) | [HTML views](frontend/index.html) use hash navigation. [app.js](frontend/app.js) handles uploads, API requests, Chart.js graphs, Capture/Hold cards, and Model Transparency displays. [i18n.js](frontend/i18n.js) supports English, Hindi, Kannada, and Hinglish. |
 | [Access](backend/src/main/java/com/example/merchantintelligence/security/) | Google sign-in or enabled demo login issues a signed JWT. The API checks the token and resolves the active merchant. [ConsentService](backend/src/main/java/com/example/merchantintelligence/service/ConsentService.java) records the three permitted purposes and supports withdrawal and erasure. |
 | [Import](backend/src/main/java/com/example/merchantintelligence/service/CsvImportService.java) | Accepts CSV or supported PDF statements up to 10 MB. CSV imports allow 2,000 rows, validate fields, report rejections and check duplicates. |
 | [Storage](backend/src/main/java/com/example/merchantintelligence/model/) | JPA maps users, consents, transactions, recommendations, evidence, lifecycle events, baselines and later measurements to database tables. [SQL files](database/) document the schema and migrations. |
@@ -193,7 +202,7 @@ stateDiagram-v2
 
 ![Synthetic test results. Per-class F1 ranges from 0.9206 to 1.0. The anomaly detector correctly flags 26 anomalous merchants, misses 24, flags 8 normal merchants and clears 70.](docs/readme/model-results.svg)
 
-**Read the two charts separately.** The classifier assigns a category. The anomaly detector flags unusual behavior. A high score on the first task does not guarantee the second model will catch a particular problem. The nominal 80% forecast interval contained **73.44%** of test outcomes. These numbers describe synthetic evaluation only.
+**Read the two charts and benchmark honesty together.** The classifier assigns a category; the anomaly detector is a supporting signal only (52% recall means it cannot serve as standalone anomaly detection, so ledger failure and share numbers are computed deterministically from transactions). On the [128 held-out synthetic merchants](backend/src/main/resources/ml/forecast-baseline-benchmark.json), simply repeating the prior 30-day volume beat the trained Huber trend model (**MAE ₹13,347.07** vs **₹16,377.30**; naive baseline closer on **76 of 128** merchants). Both figures appear side by side in Model Transparency (`GET /api/copilot/model-info`) so forecasting is treated as supplementary rather than superior. The nominal 80% forecast interval contained **73.44%** of synthetic test outcomes.
 
 ### Training and inference
 
@@ -295,14 +304,14 @@ Routes are relative to `/api`. Send `Authorization: Bearer <token>` on authentic
 
 ## Reproduce the results
 
-Run these commands from the repository root. The [backend tests](backend/src/test/java/com/example/merchantintelligence/) use an in-memory H2 database.
+Run these commands from the repository root. The **138 backend tests** use an in-memory H2 database, and the **18 frontend tests** run under Node’s built-in test runner (`0` failures across both suites):
 
 ```bash
 node --check frontend/config.js
 node --check frontend/i18n.js
 node --check frontend/app.js
 node --test frontend/frontend.test.mjs
-(cd backend && mvn test)
+(cd backend && mvn -o test)
 ```
 
 **Rebuild the panel example.** The [ledger generator](scripts/generate_panel_demo.py) writes matching CSVs for GitHub and the app. The [chart generator](scripts/generate_readme_charts.py) reads the ledger and manifest. The [report test](backend/src/test/java/com/example/merchantintelligence/service/PanelDemoReportExportTest.java) runs the copilot and PDFBox 3.0.4 export in an isolated test workspace.
@@ -338,9 +347,12 @@ mvn compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java \
 
 ## What a pilot would need to prove
 
-The prototype can show **where payments failed**, **which response it suggests** and **what changed afterward**. A pilot would need consented merchant histories, verified commercial terms and a comparison group to estimate how much volume an action actually retained. The most useful measures would be high-ticket success rate, Paytm’s share of identified successful value, provider coverage and the rate of unsuitable recommendations.
+The prototype shows **where payments failed**, **which Capture vs. Hold actions fit the root cause**, and **how follow-up statements compare**. Proving that Paytm can sustainably **hold** incremental share in production requires a **60-day controlled pilot** (for example, 100 consenting high-ticket electronics retailers in Bengaluru split **50 treatment vs. 50 control**):
 
-[One-page idea](docs/ONE_PAGE_HACKATHON_IDEA.md) · [Hackathon case study](docs/FINAL_HACKATHON_CASE_STUDY.md) · [Sample datasets](demo-data/) · [Model manifest](backend/src/main/resources/ml/model-manifest-v2.1.0.json)
+- **Primary metric:** Incremental Paytm share of successful high-ticket (`>₹2,000`) digital payment value (`Treatment delta − Control delta`), tracked alongside high-ticket success rate, provider coverage, and unsuitable-recommendation rate.
+- **Commercial kill threshold:** If the treatment group does not outperform control by at least **+3.0 percentage points** over Days 31–60 (or results remain noisy/inconclusive), do not scale.
+
+[Pitch Deck (PPTX)](output/presentations/Paytm-Merchant-Intelligence.pptx) · [Pitch Deck (PDF)](output/presentations/Paytm-Merchant-Intelligence.pdf) · [One-page idea](docs/ONE_PAGE_HACKATHON_IDEA.md) · [Hackathon case study](docs/FINAL_HACKATHON_CASE_STUDY.md) · [Judge demo CSVs](demo-data/) · [Model manifest](backend/src/main/resources/ml/model-manifest-v2.1.0.json)
 
 ## License and attribution
 
