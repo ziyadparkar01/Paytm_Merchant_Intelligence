@@ -23,6 +23,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -42,7 +43,6 @@ public class CsvImportService {
   private static final int MAX_CSV_ROWS = 2000;
   private static final int MAX_ROW_ERRORS = 25;
   private static final long MAX_FILE_BYTES = 10L * 1024L * 1024L;
-  private static final DateTimeFormatter BATCH_DATE_FMT = DateTimeFormatter.BASIC_ISO_DATE;
 
   public record CsvParseOutcome(
       List<Transaction> transactions,
@@ -116,6 +116,7 @@ public class CsvImportService {
         .orElseThrow(() -> new IllegalArgumentException("Authenticated user not found."));
     String merchantId = user.getActiveMerchantId();
 
+    Set<String> warnings = new LinkedHashSet<>();
     List<Transaction> parsed;
     int rejectedCount = 0;
     List<String> rowErrors = List.of();
@@ -124,8 +125,9 @@ public class CsvImportService {
     try (InputStream is = file.getInputStream()) {
       if (isPdf) {
         parsed = pdfParser.parse(merchantId, is);
+        warnings.add("PDF entries show transfer direction only. Payment outcomes, fees and settlements are unknown.");
       } else {
-        CsvParseOutcome outcome = parseCsvDetailed(merchantId, is);
+        CsvParseOutcome outcome = parseCsvDetailed(merchantId, is, warnings);
         parsed = outcome.transactions();
         rejectedCount = outcome.rejectedCount();
         rowErrors = outcome.rowErrors();
@@ -156,6 +158,10 @@ public class CsvImportService {
             "Imported %d transactions from %s (%d new, %d already in your workspace).",
             isolated.size(), sourceType, inserted, isolated.size() - inserted);
 
+    if (!warnings.isEmpty()) {
+      msg += " Limited data. " + String.join(" ", warnings);
+    }
+
     return new SyncResultResponse(
         merchantId,
         isPdf ? "PDF_IMPORT" : "CSV_IMPORT",
@@ -182,6 +188,11 @@ public class CsvImportService {
   }
 
   public CsvParseOutcome parseCsvDetailed(String merchantId, InputStream inputStream) throws IOException {
+    return parseCsvDetailed(merchantId, inputStream, new LinkedHashSet<>());
+  }
+
+  private CsvParseOutcome parseCsvDetailed(String merchantId, InputStream inputStream, Set<String> warnings)
+      throws IOException {
     BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream, StandardCharsets.UTF_8));
     String headerLine = reader.readLine();
     if (headerLine == null || headerLine.isBlank()) {
@@ -214,6 +225,7 @@ public class CsvImportService {
     Integer failureCol = findColumn(colIndex, "failure_reason", "error_reason", "reason", "remark");
     Integer feeCol = findColumn(colIndex, "fee_amount", "fee", "mdr", "charges");
     Integer settlementStatusCol = findColumn(colIndex, "settlement_status");
+    Integer batchCol = findColumn(colIndex, "settlement_batch_id", "batch_id");
     Integer settledCol = findColumn(colIndex, "settled_amount", "net_amount");
     Integer settledAtCol = findColumn(colIndex, "settled_at", "settlement_time", "settlement_date");
     Integer providerCol = findColumn(colIndex, "payment_provider", "provider", "upi_provider", "psp");
@@ -238,18 +250,26 @@ public class CsvImportService {
 
       try {
         String[] cells = splitCsvLine(line);
-        BigDecimal amount = resolveRowAmount(cells, amountCol, creditCol, debitCol, lineNum);
+        String rawAmount = readCell(cells, amountCol, "");
+        if (rawAmount.isBlank()) rawAmount = readCell(cells, creditCol, "");
+        boolean debit = rawAmount.isBlank();
+        if (debit) rawAmount = readCell(cells, debitCol, "");
+        BigDecimal amount = parseAmount(rawAmount, lineNum);
         String customer = truncate(readCell(cells, customerCol, "CSV Transaction"), 120);
         String rawTime = readCell(cells, timeCol, "");
         LocalDateTime txTime = parseTime(rawTime, lineNum);
 
         String rawStatus = readCell(cells, statusCol, "");
-        String status = resolveStatus(rawStatus, statusCol != null, lineNum);
+        String status = resolveStatus(rawStatus, lineNum);
 
         String rawMethod = readCell(cells, methodCol, "");
         String rawChannel = readCell(cells, channelCol, "");
         String method = resolveMethod(rawMethod, rawChannel, customer);
         String channel = resolveChannel(rawChannel, method, customer);
+        if ((debit || "DEBITED".equalsIgnoreCase(rawStatus))
+            && !channel.endsWith("_DEBIT") && !channel.endsWith("_SENT") && !channel.endsWith("_PAID")) {
+          channel = truncate(channel, 54) + "_DEBIT";
+        }
 
         String rawRef = readCell(cells, refCol, "");
         String refId = truncate(
@@ -257,43 +277,43 @@ public class CsvImportService {
             64);
 
         String failureReason = readCell(cells, failureCol, null);
-        String rawStatusUpper = rawStatus == null ? "" : rawStatus.trim().toUpperCase(Locale.ROOT);
-        if ("FAILED".equals(status) && (failureReason == null || failureReason.isBlank())) {
-          failureReason = ("CANCELLED".equals(rawStatusUpper) || "TIMEOUT".equals(rawStatusUpper)
-              || "REVERSED".equals(rawStatusUpper) || "ABANDONED".equals(rawStatusUpper))
-              ? "CUSTOMER_" + rawStatusUpper
-              : "GATEWAY_DECLINED";
-        } else if (failureReason != null) {
-          failureReason = truncate(failureReason, 120);
+        if ("FAILED".equals(status) && failureReason == null) {
+          // Keep the source description without assigning fault to a customer or gateway.
+          String detail = rawStatus.toUpperCase(Locale.ROOT);
+          if (!"FAILED".equals(detail) && !"FAILURE".equals(detail)) {
+            failureReason = detail;
+          }
         }
 
         BigDecimal fee = parseOptionalAmount(readCell(cells, feeCol, ""));
-        String settlementStatus = readCell(cells, settlementStatusCol, "");
         BigDecimal settled = parseOptionalAmount(readCell(cells, settledCol, ""));
+        String settlementStatus = readCell(cells, settlementStatusCol, "UNKNOWN").toUpperCase(Locale.ROOT);
+        String batchId = truncate(readCell(cells, batchCol, null), 64);
         String rawSettledAt = readCell(cells, settledAtCol, "");
-        LocalDateTime settledAt = !rawSettledAt.isBlank() ? parseTime(rawSettledAt, lineNum) : null;
+        LocalDateTime settledAt = parseSettlementTime(rawSettledAt, rawTime, txTime, settlementStatus, lineNum);
 
-        if ("SUCCESS".equals(status)) {
-          if (settlementStatus.isBlank()) {
-            settlementStatus = txTime.toLocalDate().equals(LocalDate.now())
-                ? "PENDING_SETTLEMENT"
-                : "SETTLED";
-          }
-          if (settled == null && "SETTLED".equalsIgnoreCase(settlementStatus)) {
-            settled = amount.subtract(fee != null ? fee : BigDecimal.ZERO).max(BigDecimal.ZERO);
-          }
-        } else {
+        if ("FAILED".equals(status) || "PENDING".equals(status)) {
           settlementStatus = "NOT_APPLICABLE";
-          fee = BigDecimal.ZERO;
-          settled = BigDecimal.ZERO;
+          settled = null;
           settledAt = null;
+          batchId = null;
+        } else if ("UNKNOWN".equals(status)) {
+          warnings.add("Missing payment statuses remain unknown.");
+        } else if ("UNKNOWN".equals(settlementStatus) || fee == null
+            || (("SETTLED".equals(settlementStatus) || "DISCREPANCY".equals(settlementStatus))
+                && (settledAt == null || settled == null))) {
+          warnings.add("Some fees or settlement details are unavailable. Reconciliation may be incomplete.");
         }
-
-        String batchId = "SETTLED".equalsIgnoreCase(settlementStatus) || "DISCREPANCY".equalsIgnoreCase(settlementStatus)
-            ? "CSV-" + txTime.toLocalDate().format(BATCH_DATE_FMT)
-            : null;
-        if (batchId != null && settledAt == null) {
-          settledAt = txTime.plusDays(1);
+        if (rawTime.isBlank()) {
+          warnings.add("Missing transaction dates use the upload time.");
+        } else if (!rawTime.contains(":")) {
+          warnings.add("Date-only transactions use noon. Hourly trends may be unreliable.");
+        }
+        if (!rawSettledAt.isBlank() && settledAt == null) {
+          warnings.add("Some settlement times could not be used to measure delays.");
+        }
+        if ("UNKNOWN".equals(method)) {
+          warnings.add("Some payment methods are unknown.");
         }
 
         Transaction tx = new Transaction(
@@ -303,11 +323,11 @@ public class CsvImportService {
             method,
             channel,
             amount.setScale(2, RoundingMode.HALF_UP),
-            (fee != null ? fee : BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP),
-            (settled != null ? settled : BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP),
+            fee,
+            settled,
             status,
-            failureReason,
-            truncate(settlementStatus.toUpperCase(Locale.ROOT), 40),
+            truncate(failureReason, 120),
+            truncate(settlementStatus, 40),
             batchId,
             txTime,
             settledAt
@@ -424,22 +444,25 @@ public class CsvImportService {
     return val.isBlank() ? fallback : val;
   }
 
-  private BigDecimal resolveRowAmount(
-      String[] cells, Integer amountCol, Integer creditCol, Integer debitCol, int lineNum) {
-    String raw = readCell(cells, amountCol, "");
-    if (raw.isBlank() && creditCol != null) {
-      raw = readCell(cells, creditCol, "");
+  private LocalDateTime parseSettlementTime(String raw, String rawTime, LocalDateTime txTime,
+      String settlementStatus, int lineNum) {
+    // Neither noon on a date-only row nor the upload time is a measured endpoint.
+    if (!raw.contains(":") || !rawTime.contains(":") || "PENDING_SETTLEMENT".equals(settlementStatus)
+        || "UNMATCHED".equals(settlementStatus) || "NOT_APPLICABLE".equals(settlementStatus)) {
+      return null;
     }
-    if (raw.isBlank() && debitCol != null) {
-      raw = readCell(cells, debitCol, "");
+    try {
+      LocalDateTime reported = parseTime(raw, lineNum);
+      return reported.isBefore(txTime) ? null : reported;
+    } catch (IllegalArgumentException ignored) {
+      return null; // Preserve the payment and warn about the unusable optional timestamp.
     }
-    if (raw.isBlank()) {
-      throw new IllegalArgumentException("Missing amount on CSV row " + lineNum);
-    }
-    return parseAmount(raw, lineNum);
   }
 
   private BigDecimal parseAmount(String raw, int lineNum) {
+    if (raw.isBlank()) {
+      throw new IllegalArgumentException("Missing amount on CSV row " + lineNum);
+    }
     String cleaned = cleanAmountString(raw);
     try {
       BigDecimal val = new BigDecimal(cleaned).abs();
@@ -457,7 +480,7 @@ public class CsvImportService {
       return null;
     }
     try {
-      return new BigDecimal(cleanAmountString(raw));
+      return new BigDecimal(cleanAmountString(raw)).setScale(2, RoundingMode.HALF_UP);
     } catch (NumberFormatException ex) {
       return null;
     }
@@ -472,9 +495,9 @@ public class CsvImportService {
         .trim();
   }
 
-  private String resolveStatus(String rawStatus, boolean hasStatusColumn, int lineNum) {
-    if (!hasStatusColumn || rawStatus == null || rawStatus.isBlank()) {
-      return "SUCCESS";
+  private String resolveStatus(String rawStatus, int lineNum) {
+    if (rawStatus.isBlank() || "UNKNOWN".equalsIgnoreCase(rawStatus)) {
+      return "UNKNOWN";
     }
     String upper = rawStatus.trim().toUpperCase(Locale.ROOT);
     return switch (upper) {
@@ -496,7 +519,9 @@ public class CsvImportService {
     if (combined.contains("WALLET")) {
       return "WALLET";
     }
-    return "UPI";
+    return combined.contains("UPI") || combined.contains("GPAY") || combined.contains("PHONEPE")
+        || combined.matches(".*@(OKAXIS|OKICICI|OKHDFC|OKSBI|PAYTM|PTSBI|PTYES|YBL|IBL|AXL)\\b.*")
+        ? "UPI" : "UNKNOWN";
   }
 
   private String resolveChannel(String rawChannel, String method, String customer) {

@@ -259,7 +259,7 @@ public class WeeklyIntelligenceService {
 
     AcceptanceSummary acceptance = buildAcceptance(collections, f);
     PaymentMixSummary paymentMix = buildPaymentMix(mid, collections, f);
-    FailureAndSettlementSummary failures = buildFailuresAndSettlements(collections, f, rawAlerts);
+    FailureAndSettlementSummary failures = buildFailuresAndSettlements(collections, rawAlerts);
 
     List<ApprovedActionSummary> approvedActions = recs.stream()
         .filter(r -> r.getStatus() != null && APPROVED_STATUSES.contains(r.getStatus().toUpperCase(Locale.ROOT)))
@@ -278,7 +278,7 @@ public class WeeklyIntelligenceService {
         .count();
 
     PeriodComparisonSummary comparison = buildPeriodComparison(collections, f);
-    RecommendedNextAction nextAction = chooseNextAction(collections, f, recs, rawAlerts, paymentMix);
+    RecommendedNextAction nextAction = chooseNextAction(collections, acceptance, recs, rawAlerts, paymentMix);
 
     return new WeeklySummaryResponse(
         mid,
@@ -319,17 +319,18 @@ public class WeeklyIntelligenceService {
         successVol = successVol.add(amt);
       } else if ("PENDING".equals(st)) {
         pending++;
-      } else {
+      } else if ("FAILED".equals(st) || "CANCELLED".equals(st) || "ABANDONED".equals(st)) {
         failed++;
       }
     }
 
-    double successRatePct = total > 0 ? success * 100.0 / total : 0.0;
-    double failureRatePct = total > 0 ? failed * 100.0 / total : 0.0;
+    int reported = success + failed + pending;
+    double successRatePct = reported > 0 ? success * 100.0 / reported : 0.0;
+    double failureRatePct = reported > 0 ? failed * 100.0 / reported : 0.0;
     BigDecimal avgTicket = success > 0
         ? successVol.divide(BigDecimal.valueOf(success), 2, RoundingMode.HALF_UP)
         : BigDecimal.ZERO;
-    Double highTicketFailPct = f.highTicketOver2kCount() > 0
+    Double highTicketFailPct = reported == total && f.highTicketOver2kCount() > 0
         ? round2(f.highTicketFailureRate() * 100.0)
         : null;
 
@@ -365,8 +366,9 @@ public class WeeklyIntelligenceService {
         .map(p -> new ProviderShareItem(p.provider(), p.count(), p.valueInr(), p.countShareOfAllPct()))
         .toList();
 
+    long knownNonUpi = collections.stream().filter(MerchantAlertService::isKnownNonUpi).count();
     return new PaymentMixSummary(
-        round2(f.upiCountShare() * 100.0), round2(f.cardOtherShare() * 100.0),
+        round2(f.upiCountShare() * 100.0), round2(knownNonUpi * 100.0 / total),
         mix.providerValueCoveragePct(), mix.paytmPaymentSharePct() != null,
         mix.paytmPaymentSharePct(), mix.otherProviderSharePct(), mix.unknownProviderSharePct(),
         mix.paytmShareExplanation(), methods, providers);
@@ -374,12 +376,13 @@ public class WeeklyIntelligenceService {
 
   private FailureAndSettlementSummary buildFailuresAndSettlements(
       List<Transaction> collections,
-      MerchantFeatures f,
       List<MerchantAlert> rawAlerts) {
 
     Map<String, long[]> reasonCounts = new LinkedHashMap<>();
     Map<String, BigDecimal> reasonVols = new LinkedHashMap<>();
     long discrepancyCount = 0;
+    long unknownStatusCount = 0;
+    long settledCount = 0;
 
     for (Transaction tx : collections) {
       String st = safeUpper(tx.getStatus());
@@ -390,7 +393,10 @@ public class WeeklyIntelligenceService {
         reasonCounts.computeIfAbsent(reason, k -> new long[] {0L})[0]++;
         reasonVols.merge(reason, safePositive(tx.getAmount()), BigDecimal::add);
       }
+      if ("UNKNOWN".equals(st)) unknownStatusCount++;
+      if (!"SUCCESS".equals(st)) continue;
       String setl = safeUpper(tx.getSettlementStatus());
+      if ("SETTLED".equals(setl)) settledCount++;
       if ("DISCREPANCY".equals(setl) || "UNMATCHED".equals(setl)) {
         discrepancyCount++;
       }
@@ -410,25 +416,31 @@ public class WeeklyIntelligenceService {
         .toList();
 
     var pending = ReconciliationService.pendingSettlement(collections);
-    BigDecimal pendingInr = f.settlementDataObserved() ? pending.netAmount() : null;
-    Double avgDelay = f.settlementDataObserved() ? round2(f.avgSettlementDelayHours()) : null;
+    Double delay = ReconciliationService.observedDelayHours(collections);
+    boolean observed = pending.count() + discrepancyCount + settledCount > 0 || delay != null;
+    BigDecimal pendingInr = observed ? pending.netAmount() : null;
+    Double avgDelay = delay == null ? null : round2(delay);
 
     String summaryNote;
     if (collections.isEmpty()) {
       summaryNote = "No transactions available to inspect failures or settlements.";
-    } else if (!f.settlementDataObserved()) {
-      summaryNote = String.format(Locale.ROOT,
-          "%d failed/dropped payment cause(s) observed; settlement timing metrics unavailable in uploaded ledger.",
-          topReasons.size());
+    } else if (!observed) {
+      summaryNote = "Settlement data unavailable in the uploaded ledger.";
     } else {
       summaryNote = String.format(Locale.ROOT,
-          "Net pending settlement INR %.2f across %d order(s); %d discrepancy/unmatched item(s).",
+          "Pending settlement after recorded fees is INR %.2f across %d order(s). %d discrepancy/unmatched item(s).",
           pendingInr, pending.count(), discrepancyCount);
+      if (delay == null) summaryNote += " Settlement timing unavailable.";
+    }
+    if (unknownStatusCount > 0) {
+      summaryNote += " Payment status unknown for " + unknownStatusCount + " receipt(s). "
+          + (unknownStatusCount == collections.size() ? "Acceptance rates unavailable."
+              : "Acceptance rates use reported statuses only.");
     }
 
     return new FailureAndSettlementSummary(
         topReasons,
-        f.settlementDataObserved(),
+        observed,
         pending.count(),
         pendingInr,
         discrepancyCount,
@@ -439,6 +451,11 @@ public class WeeklyIntelligenceService {
   }
 
   private PeriodComparisonSummary buildPeriodComparison(List<Transaction> collections, MerchantFeatures f) {
+    if (collections.stream().anyMatch(t -> "UNKNOWN".equalsIgnoreCase(t.getStatus()))) {
+      return new PeriodComparisonSummary(false, "Incomplete payment statuses",
+          f.priorWindowTxCount(), f.recentWindowTxCount(), null, null, null, List.of(),
+          "Payment statuses are missing. Period comparisons are unavailable.");
+    }
     if (collections.size() < 4 || f.priorWindowTxCount() < 2 || f.recentWindowTxCount() < 2) {
       return new PeriodComparisonSummary(
           false,
@@ -453,25 +470,37 @@ public class WeeklyIntelligenceService {
       );
     }
 
-    double volChangePct = round2(f.recentGrowthRate() * 100.0);
     double successDeltaPp = round2((f.recentSuccessRate() - f.priorSuccessRate()) * 100.0);
 
-    // Compute Paytm share shift across chronological prior vs recent half when coverage supports both halves
+    // Match the time windows used for acceptance, including uneven transaction counts.
     List<Transaction> sorted = collections.stream()
         .sorted(Comparator.comparing(
             Transaction::getTransactionTime,
             Comparator.nullsLast(Comparator.naturalOrder())))
         .toList();
-    int midIdx = sorted.size() / 2;
+    int midIdx = f.priorWindowTxCount();
     List<Transaction> priorHalf = sorted.subList(0, midIdx);
     List<Transaction> recentHalf = sorted.subList(midIdx, sorted.size());
-    Double paytmDeltaPp = computePaytmShiftPp(priorHalf, recentHalf);
+    var prior = paymentMixService.analyzeTransactions(priorHalf.get(0).getMerchantId(), priorHalf);
+    var recent = paymentMixService.analyzeTransactions(recentHalf.get(0).getMerchantId(), recentHalf);
+    Double paytmDeltaPp = null;
+    if (prior.providerValueCoveragePct() >= MIN_PROVIDER_COVERAGE_PCT
+        && recent.providerValueCoveragePct() >= MIN_PROVIDER_COVERAGE_PCT
+        && prior.paytmPaymentSharePct() != null && recent.paytmPaymentSharePct() != null) {
+      paytmDeltaPp = round2(recent.paytmPaymentSharePct() - prior.paytmPaymentSharePct());
+    }
 
+    // Compare recorded successful amounts directly. The ML growth feature is capped.
     List<String> changes = new ArrayList<>();
-    changes.add(String.format(Locale.ROOT,
-        "Transaction volume %s by %.1f%% (%d prior vs %d recent transactions).",
-        volChangePct >= 0 ? "increased" : "decreased", Math.abs(volChangePct),
-        f.priorWindowTxCount(), f.recentWindowTxCount()));
+    BigDecimal priorVolume = prior.successfulValueInr();
+    Double volChangePct = null;
+    if (priorVolume.signum() > 0) {
+      volChangePct = recent.successfulValueInr().subtract(priorVolume).movePointRight(2)
+          .divide(priorVolume, 2, RoundingMode.HALF_UP).doubleValue();
+      changes.add(String.format(Locale.ROOT, "Successful payment volume changed by %+.2f%%.", volChangePct));
+    } else {
+      changes.add("Percentage change unavailable because the prior window had no successful volume.");
+    }
     changes.add(String.format(Locale.ROOT,
         "Acceptance success rate moved by %+.2f percentage points (%.1f%% prior -> %.1f%% recent).",
         successDeltaPp, f.priorSuccessRate() * 100.0, f.recentSuccessRate() * 100.0));
@@ -496,27 +525,19 @@ public class WeeklyIntelligenceService {
     );
   }
 
-  private Double computePaytmShiftPp(List<Transaction> priorHalf, List<Transaction> recentHalf) {
-    if (priorHalf.isEmpty() || recentHalf.isEmpty()) {
-      return null;
-    }
-    var prior = paymentMixService.analyzeTransactions(priorHalf.get(0).getMerchantId(), priorHalf);
-    var recent = paymentMixService.analyzeTransactions(recentHalf.get(0).getMerchantId(), recentHalf);
-    if (prior.providerValueCoveragePct() < MIN_PROVIDER_COVERAGE_PCT
-        || recent.providerValueCoveragePct() < MIN_PROVIDER_COVERAGE_PCT
-        || prior.paytmPaymentSharePct() == null || recent.paytmPaymentSharePct() == null) {
-      return null;
-    }
-    return round2(recent.paytmPaymentSharePct() - prior.paytmPaymentSharePct());
-  }
-
   private RecommendedNextAction chooseNextAction(
       List<Transaction> collections,
-      MerchantFeatures f,
+      AcceptanceSummary acceptance,
       List<CopilotRecommendation> recs,
       List<MerchantAlert> alerts,
       PaymentMixSummary mix) {
 
+    int reported = acceptance.successfulCount() + acceptance.failedCount() + acceptance.pendingCount();
+    if (reported < collections.size() && reported < DecisionThresholds.MIN_TXNS_FOR_INFERENCE) {
+      return new RecommendedNextAction(
+          "Upload a ledger with payment statuses", "DATA_READINESS",
+          "Only " + reported + " receipts have a reported payment status.", "WORKSPACE_DATA_GATE");
+    }
     if (collections.size() < DecisionThresholds.MIN_TXNS_FOR_INFERENCE) {
       return new RecommendedNextAction(
           "Upload at least 5 collection transactions",
@@ -578,7 +599,7 @@ public class WeeklyIntelligenceService {
         "STABLE_HEALTHY_ACCEPTANCE",
         String.format(Locale.ROOT,
             "Success rate is %.1f%% across %d transactions with no critical anomalies flagged.",
-            (1.0 - f.failedShare() - f.cancelledAbandonedShare()) * 100.0, f.transactionCount()),
+            acceptance.successRatePct(), reported),
         "HEALTHY_BASELINE"
     );
   }

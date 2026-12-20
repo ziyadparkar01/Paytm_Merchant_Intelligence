@@ -60,26 +60,36 @@ public class MerchantAlertService {
     return evaluateLedger(mid, collections);
   }
 
+  static boolean isKnownNonUpi(Transaction tx) {
+    String method = tx.getPaymentMethod();
+    return method != null && !method.isBlank() && !"UNKNOWN".equalsIgnoreCase(method)
+        && !"UPI".equalsIgnoreCase(method);
+  }
+
   List<MerchantAlert> evaluateLedger(String mid, List<Transaction> collections) {
     LocalDateTime now = LocalDateTime.now();
-    if (collections.size() < DecisionThresholds.MIN_TXNS_FOR_INFERENCE) {
+    List<Transaction> reported = collections.stream()
+        .filter(t -> !"UNKNOWN".equalsIgnoreCase(t.getStatus()))
+        .toList();
+    if (reported.size() < DecisionThresholds.MIN_TXNS_FOR_INFERENCE) {
       return List.of(new MerchantAlert(
           "INSUFFICIENT_BATCH_" + mid,
           "INFO",
-          "Upload at least 5 transactions to evaluate operational alerts",
-          "Observed " + collections.size() + " receipt transaction(s) in workspace " + mid + ".",
+          "Upload at least 5 transactions with payment statuses to evaluate operational alerts",
+          "Payment status reported for " + reported.size() + " of " + collections.size() + " receipts.",
           "transaction_count",
           now
       ));
     }
 
-    MerchantFeatures f = featureExtractor.extract(collections);
+    MerchantFeatures f = featureExtractor.extract(reported);
     Map<String, MerchantAlert> deduped = new LinkedHashMap<>();
 
     // 1. Transaction failure rate spike (prior vs recent half or elevated overall fail rate)
-    double failDeltaPp = (f.priorWindowTxCount() >= 2 && f.recentWindowTxCount() >= 2)
-        ? ((1.0 - f.recentSuccessRate()) - (1.0 - f.priorSuccessRate())) * 100.0
-        : 0.0;
+    boolean canCompareFailures = f.priorWindowTxCount() >= 2 && f.recentWindowTxCount() >= 2
+        && reported.stream().allMatch(t -> "SUCCESS".equalsIgnoreCase(t.getStatus())
+            || "FAILED".equalsIgnoreCase(t.getStatus()));
+    double failDeltaPp = canCompareFailures ? (f.priorSuccessRate() - f.recentSuccessRate()) * 100.0 : 0.0;
     double overallFailPct = (f.failedShare() + f.cancelledAbandonedShare()) * 100.0;
     if (failDeltaPp >= 5.0 || overallFailPct >= 12.0) {
       deduped.putIfAbsent("FAILURE_RATE_SPIKE", new MerchantAlert(
@@ -87,8 +97,9 @@ public class MerchantAlertService {
           overallFailPct >= 15.0 || failDeltaPp >= 10.0 ? "HIGH" : "MEDIUM",
           "Transaction failure rate requires review",
           String.format(Locale.ROOT,
-              "Observed %.1f%% overall failure/drop rate across %d transactions (recent-vs-prior failure shift: %+.1f pp).",
-              overallFailPct, f.transactionCount(), failDeltaPp),
+              "Observed %.1f%% overall failure/drop rate across %d transactions.",
+              overallFailPct, f.transactionCount()) + (canCompareFailures
+                  ? String.format(Locale.ROOT, " Failure rate shifted by %+.1f pp.", failDeltaPp) : ""),
           "failed_share",
           now
       ));
@@ -96,35 +107,40 @@ public class MerchantAlertService {
 
     // 2. Settlement delays or pending backlog (only when settlement data exists)
     var pending = ReconciliationService.pendingSettlement(collections);
-    if (f.settlementDataObserved() && (pending.netAmount().doubleValue() >= 5000.0 || f.avgSettlementDelayHours() >= 36.0)) {
+    Double delay = ReconciliationService.observedDelayHours(collections);
+    String timing = delay == null ? "Settlement timing unavailable."
+        : String.format(Locale.ROOT, "Measured settlement delay averages %.1fh.", delay);
+    if (pending.netAmount().doubleValue() >= 5000.0 || (delay != null && delay >= 36.0)) {
       deduped.putIfAbsent("SETTLEMENT_DELAY", new MerchantAlert(
           "SETTLEMENT_DELAY",
-          pending.netAmount().doubleValue() >= 20000.0 || f.avgSettlementDelayHours() >= 48.0 ? "HIGH" : "MEDIUM",
+          pending.netAmount().doubleValue() >= 20000.0 || (delay != null && delay >= 48.0) ? "HIGH" : "MEDIUM",
           "Settlement delays or pending payouts require attention",
           String.format(Locale.ROOT,
-              "Net pending settlement is ₹%.2f across %d order(s).",
-              pending.netAmount(), pending.count()),
-          "avg_settlement_delay_hours",
+              "Pending settlement after recorded fees is ₹%.2f across %d order(s). %s",
+              pending.netAmount(), pending.count(), timing),
+          delay != null && delay >= 36.0 ? "avg_settlement_delay_hours" : "pending_settlement_inr",
           now
       ));
     }
 
     // 3. Payment-method distribution opportunity (high non-UPI share)
-    if (f.cardOtherShare() >= 0.35) {
+    double nonUpiShare = (double) collections.stream().filter(MerchantAlertService::isKnownNonUpi).count()
+        / collections.size();
+    if (nonUpiShare >= 0.35) {
       deduped.putIfAbsent("PAYMENT_MIX_SHIFT", new MerchantAlert(
           "PAYMENT_MIX_SHIFT",
           "MEDIUM",
           "High non-UPI payment share detected",
           String.format(Locale.ROOT,
-              "Non-UPI rails (Cards/NetBanking/Wallet) account for %.1f%% of transactions (₹%.0f non-UPI volume).",
-              f.cardOtherShare() * 100.0, f.nonUpiVolumeInr()),
+              "Identified non-UPI methods account for %.1f%% of transactions.", nonUpiShare * 100.0),
           "card_other_share",
           now
       ));
     }
 
     // 4. High-ticket (>₹2,000) friction
-    if (f.highTicketOver2kCount() >= 3 && (f.highTicketFailureRate() - f.lowTicketFailureRate()) >= 0.10) {
+    if (f.highTicketOver2kCount() >= 3 && f.highTicketOver2kCount() < f.transactionCount()
+        && (f.highTicketFailureRate() - f.lowTicketFailureRate()) >= 0.10) {
       deduped.putIfAbsent("HIGH_TICKET_FRICTION", new MerchantAlert(
           "HIGH_TICKET_FRICTION",
           "HIGH",
@@ -143,8 +159,8 @@ public class MerchantAlertService {
           "LOW",
           "No significant action required",
           String.format(Locale.ROOT,
-              "Observed %.1f%% failure rate, %.1f%% UPI share, and %.1fh avg settlement across %d transactions.",
-              overallFailPct, f.upiCountShare() * 100.0, f.avgSettlementDelayHours(), f.transactionCount()),
+              "Observed %.1f%% failure rate across %d transactions with reported statuses. %s",
+              overallFailPct, f.transactionCount(), timing),
           "healthy_baseline",
           now
       ));

@@ -17,6 +17,7 @@ public final class ComplianceGuardrail {
 
   public static final Set<String> ALLOWED_ACTIONS = Set.of(
       "UPI_EMI",
+      "HIGH_TICKET_REVIEW",
       "WORKING_CAPITAL_CREDIT",
       "INSTANT_SETTLEMENT",
       "STABLE_HEALTHY_ACCEPTANCE",

@@ -29,7 +29,6 @@ import org.springframework.stereotype.Component;
 public class PdfStatementParser {
 
   private static final int MAX_PDF_ROWS = 2000;
-  private static final DateTimeFormatter BATCH_DATE_FMT = DateTimeFormatter.BASIC_ISO_DATE;
 
   // Matches lines such as: "28 Aug, 2026 Received from Shazia Parkar ₹20"
   private static final Pattern GPAY_HEADER_LINE = Pattern.compile(
@@ -149,9 +148,9 @@ public class PdfStatementParser {
 
       LocalDateTime timestamp = LocalDateTime.of(entry.date(), txTime);
       String method = detectMethod(entry.description() + extraContext, sourcePrefix);
-      String batchId = "PDF-" + entry.date().format(BATCH_DATE_FMT);
       BigDecimal amount = entry.amount().setScale(2, RoundingMode.HALF_UP);
 
+      // Statement direction describes cash flow, not a gateway outcome or payout.
       transactions.add(new Transaction(
           merchantId,
           truncate(refId, 64),
@@ -159,14 +158,14 @@ public class PdfStatementParser {
           method,
           truncate(entry.channel(), 60),
           amount,
-          BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP),
-          amount,
-          "SUCCESS",
           null,
-          "SETTLED",
-          batchId,
+          null,
+          "UNKNOWN",
+          null,
+          "UNKNOWN",
+          null,
           timestamp,
-          timestamp
+          null
       ));
     }
 
@@ -217,10 +216,8 @@ public class PdfStatementParser {
         return null;
       }
       String lowerDesc = desc.toLowerCase(Locale.ROOT);
-      boolean received = "cr".equalsIgnoreCase(crDr)
-          || lowerDesc.contains("received")
-          || lowerDesc.contains("credit")
-          || lowerDesc.contains("refund");
+      boolean received = crDr != null ? "cr".equalsIgnoreCase(crDr)
+          : lowerDesc.contains("received") || lowerDesc.contains("credit") || lowerDesc.contains("refund");
       String counterparty = desc
           .replaceAll("(?i)^(Paid to|Received from|Sent to|Money sent to|Money received from)\\s+", "")
           .trim();
@@ -280,7 +277,7 @@ public class PdfStatementParser {
     if (upper.contains("NEFT") || upper.contains("IMPS") || upper.contains("RTGS") || upper.contains("NETBANK")) {
       return "NETBANKING";
     }
-    return "UPI";
+    return "UNKNOWN";
   }
 
   private LocalDate parseDate(String raw) {

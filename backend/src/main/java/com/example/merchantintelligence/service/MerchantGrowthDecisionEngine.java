@@ -67,6 +67,7 @@ public class MerchantGrowthDecisionEngine {
   ) {
   }
 
+  private final MerchantIntelligenceEngine intelligence = new MerchantIntelligenceEngine();
   private final MerchantFeatureExtractor featureExtractor;
   private final MlModelRegistry mlModelRegistry;
   private final PaymentMixAnalyticsService paymentMixService;
@@ -100,11 +101,7 @@ public class MerchantGrowthDecisionEngine {
     MerchantUser user = userRepo.findByGoogleSub(ownerSub)
         .orElseThrow(() -> new IllegalArgumentException("Authenticated user not found."));
     String mid = user.getActiveMerchantId();
-    List<Transaction> txns = txRepo.findByMerchantIdOrderByTransactionTimeDesc(mid)
-        .stream()
-        .filter(t -> !isConsumerOutgoing(t))
-        .toList();
-    return evaluate(ownerSub, mid, txns);
+    return evaluate(ownerSub, mid, txRepo.findByMerchantIdOrderByTransactionTimeDesc(mid));
   }
 
   public GrowthDecisionResult evaluate(String ownerSub, String merchantId, List<Transaction> collections) {
@@ -113,29 +110,35 @@ public class MerchantGrowthDecisionEngine {
           "INSUFFICIENT_MODEL: Serialized Tribuo ML bundle is unavailable (" + mlModelRegistry.getLastError() + ").");
     }
 
+    collections = collections.stream().filter(DecisionLedger::isCollection).toList();
     MerchantFeatures features = featureExtractor.extract(collections);
     MlPrediction prediction = mlModelRegistry.predict(features);
-    PredictionReliability reliability = prediction.reliabilityStatus();
+    DecisionLedger ledger = DecisionLedger.from(collections);
+    var bundle = intelligence.analyze(features, prediction, ledger);
+    var plan = bundle.selected();
+    PredictionReliability reliability = PredictionReliability.valueOf(bundle.dataQuality().modelReliability());
+    boolean hold = reliability == PredictionReliability.INSUFFICIENT_DATA
+        || reliability == PredictionReliability.UNSUPPORTED_PROFILE;
+    boolean advisory = reliability == PredictionReliability.LOW_CONFIDENCE;
+    boolean review = advisory || MerchantIntelligenceEngine.CAT_HIGH_TICKET.equals(plan.recommendationCategory());
     PaymentMixReport mix = paymentMixService.analyzeTransactions(merchantId, collections);
     MerchantOpportunityScore heuristicOpp = opportunityService.score(mix, features, prediction);
 
     double successRate = Math.max(0.0, 1.0 - features.failedShare());
-    String relReason = (prediction.reliabilityReasons() != null && !prediction.reliabilityReasons().isEmpty())
-        ? String.join("; ", prediction.reliabilityReasons())
-        : reliability.name();
 
     List<String> trace = new ArrayList<>();
     trace.add("1. Extracted 16 privacy-safe features across " + features.transactionCount() + " collections.");
     trace.add("2. Tribuo " + prediction.modelVersion() + " -> segment=" + prediction.merchantSegment()
-        + ", oppProb=" + String.format(Locale.ROOT, "%.3f", prediction.opportunityConfidence())
+        + ", classScore=" + String.format(Locale.ROOT, "%.3f", prediction.opportunityConfidence())
         + ", anomalyScore=" + String.format(Locale.ROOT, "%.3f", prediction.anomalyScore())
         + ", reliability=" + reliability.name() + ".");
 
     List<String> evidence = new ArrayList<>();
-    evidence.add("Tribuo K-Means segment: " + prediction.merchantSegment() + "; Logistic opp probability: "
-        + String.format(Locale.ROOT, "%.1f%%", prediction.opportunityConfidence() * 100.0) + ".");
-    evidence.add("Observed success rate: " + String.format(Locale.ROOT, "%.1f%%", successRate * 100.0)
-        + "; monthly UPI volume: ₹" + Math.round(features.upiVolumeInr()) + ".");
+    String modelSummary = "Tribuo segment " + prediction.merchantSegment() + ", class " + prediction.opportunityType()
+        + String.format(Locale.ROOT, ", class score %.1f%%.", prediction.opportunityConfidence() * 100.0);
+    if (!hold) evidence.add(modelSummary);
+    evidence.add("Trailing 30-day UPI volume ₹" + ledger.metrics().monthlyUpiVolume() + ".");
+    if (hold || review) evidence.add(plan.supportingEvidence());
     if (mix.paytmPaymentSharePct() != null) {
       evidence.add("Classified Paytm share: " + mix.paytmPaymentSharePct() + "% (coverage "
           + mix.providerValueCoveragePct() + "%).");
@@ -143,7 +146,9 @@ public class MerchantGrowthDecisionEngine {
 
     List<String> missing = new ArrayList<>(heuristicOpp.missingData());
     List<String> limitations = new ArrayList<>();
-    limitations.add("Model reliability: " + reliability.name() + " — " + relReason);
+    limitations.add("Model reliability " + reliability.name() + ".");
+    limitations.addAll(bundle.dataQuality().impactSummary());
+    limitations.add(MerchantIntelligenceEngine.SCORE_NOTE);
     if (mix.providerValueCoveragePct() < 50.0) {
       limitations.add("Provider attribution coverage is " + mix.providerValueCoveragePct() + "% (<50%); share conclusions withheld.");
     }
@@ -158,11 +163,12 @@ public class MerchantGrowthDecisionEngine {
       missing.add("No approved MDR rate card loaded; commercial fee simulation requires explicit assumptions.");
     }
 
-    // Materially integrate Tribuo predictions + reliability into opportunity & product ranking
-    List<ProductFitOption> options = rankProductOptions(features, prediction, mix, reliability);
-    ProductFitOption topOption = options.stream().filter(ProductFitOption::eligible)
-        .findFirst().orElse(null);
-
+    // Review and safety decisions precede commercial ranking. Never present a live
+    // product as eligible when only a simulation or a hold is supported.
+    List<ProductFitOption> options = List.of();
+    String productFit;
+    String rationale = hold || review ? plan.whySummary()
+        : modelSummary + " " + MerchantIntelligenceEngine.SCORE_NOTE + " " + heuristicOpp.scoreReason();
     String selectedOpp;
     String recommendedAction;
     String merchantBenefit;
@@ -170,43 +176,52 @@ public class MerchantGrowthDecisionEngine {
     String costsAndRisks;
     String nextAction;
 
-    if (reliability == PredictionReliability.INSUFFICIENT_DATA
-        || reliability == PredictionReliability.UNSUPPORTED_PROFILE
-        || features.transactionCount() < DecisionThresholds.MIN_TXNS_FOR_INFERENCE) {
-      selectedOpp = "INSUFFICIENT_DATA";
+    if (hold) {
+      selectedOpp = reliability == PredictionReliability.INSUFFICIENT_DATA
+          ? "INSUFFICIENT_DATA" : "NO_ACTION_REQUIRED";
       recommendedAction = "NO_ACTION_REQUIRED";
-      merchantBenefit = "Upload at least 5 transactions across 2+ days to unlock reliable AI recommendations.";
-      paytmBenefit = "Avoids misclassifying low-volume or incomplete merchant ledgers.";
-      costsAndRisks = "No intervention cost; risk of premature recommendation avoided.";
-      nextAction = "Upload a more complete merchant CSV/PDF ledger.";
-      trace.add("3. Reliability gate (" + reliability.name() + ") blocked commercial intervention -> INSUFFICIENT_DATA.");
-    } else if (reliability == PredictionReliability.LOW_CONFIDENCE || topOption == null) {
-      selectedOpp = "INSUFFICIENT_DATA";
-      recommendedAction = "DATA_QUALITY_REVIEW";
-      merchantBenefit = "Resolve ledger gaps before committing to product or commercial changes.";
-      paytmBenefit = "Prevents targeting merchants on noisy or partial telemetry.";
-      costsAndRisks = "Low confidence (" + relReason + ").";
-      nextAction = "Improve provider/timestamp completeness and re-run analysis.";
-      trace.add("3. Low reliability (" + reliability.name() + ") downgraded recommendation to DATA_QUALITY_REVIEW.");
+      productFit = "No product recommended";
+      merchantBenefit = plan.benefitSummary();
+      paytmBenefit = "Avoids an unsupported intervention.";
+      costsAndRisks = plan.possibleTradeOffs();
+      nextAction = reliability == PredictionReliability.INSUFFICIENT_DATA
+          ? "Upload more transaction history." : "Request manual review of this unsupported profile.";
+      trace.add("3. " + reliability + " blocked product selection.");
+    } else if (review) {
+      selectedOpp = plan.recommendationCategory();
+      recommendedAction = plan.recommendedAction();
+      productFit = advisory ? "Advisory for simulation only. No live product commitment." : "High-ticket payment review";
+      merchantBenefit = plan.benefitSummary();
+      paytmBenefit = "Review payment evidence before considering commercial changes.";
+      costsAndRisks = plan.possibleTradeOffs();
+      nextAction = plan.actionRationale();
+      options = List.of(new ProductFitOption(recommendedAction, plan.actionTitle(), false, true,
+          plan.actionRationale(), bundle.comparison().alternatives().get(0).priorityScore()));
+      trace.add("3. " + selectedOpp + " -> " + recommendedAction + ". " + productFit);
     } else if (!prediction.anomalous()
         && prediction.opportunityConfidence() < 0.40
         && successRate >= 0.94
         && (mix.paytmPaymentSharePct() == null || mix.paytmPaymentSharePct() >= 65.0)) {
       selectedOpp = "NO_ACTION_REQUIRED";
       recommendedAction = "NO_ACTION_REQUIRED";
+      productFit = "No product change needed";
       merchantBenefit = "Acceptance (" + String.format(Locale.ROOT, "%.1f%%", successRate * 100.0)
           + ") and Paytm share are healthy; avoid unnecessary pricing changes.";
       paytmBenefit = "Preserves existing healthy margin without unnecessary MDR discounting.";
       costsAndRisks = "Zero discount erosion risk.";
       nextAction = "Continue periodic weekly reviews.";
-      trace.add("3. Tribuo oppProb=" + String.format(Locale.ROOT, "%.2f", prediction.opportunityConfidence())
+      trace.add("3. Tribuo classScore=" + String.format(Locale.ROOT, "%.2f", prediction.opportunityConfidence())
           + " (<0.40) and healthy acceptance -> NO_ACTION_REQUIRED.");
     } else {
+      options = rankProductOptions(features, prediction, mix);
+      ProductFitOption topOption = options.stream().filter(ProductFitOption::eligible).findFirst().orElseThrow();
+      productFit = topOption.productName()
+          + (topOption.requiresCatalogConfirmation() ? " [Requires catalog confirmation]" : "");
       selectedOpp = resolveOpportunityClass(features, prediction, mix, topOption);
       recommendedAction = topOption.productCode();
       merchantBenefit = "Targets improved acceptance and checkout reliability on " + topOption.productName()
           + (hasApprovedRateCard ? " under approved rate-card assumptions." : " (simulate MDR savings with explicit assumptions).");
-      paytmBenefit = "Retains/grows eligible Paytm payment flow (" + selectedOpp + ") aligned with Tribuo opp score "
+      paytmBenefit = "Potential payment flow opportunity (" + selectedOpp + "), Tribuo class score "
           + String.format(Locale.ROOT, "%.0f%%", prediction.opportunityConfidence() * 100.0) + ".";
       costsAndRisks = "Subject to RBI/NPCI zero-MDR rules on eligible UPI, compliance guardrails (no customer surcharges), and processing cost verification.";
       nextAction = "Review evidence, run MDR Scenario Simulator if pricing changes are considered, and explicitly Approve or Decline.";
@@ -214,11 +229,7 @@ public class MerchantGrowthDecisionEngine {
           + " (rankScore=" + topOption.rankScore() + ").");
     }
 
-    String rationale = "Tribuo " + prediction.modelVersion() + " classified merchant as " + prediction.merchantSegment()
-        + " (opportunity probability " + String.format(Locale.ROOT, "%.1f%%", prediction.opportunityConfidence() * 100.0)
-        + ", anomaly=" + prediction.anomalous() + "). " + heuristicOpp.scoreReason();
-
-    ComplianceGuardrail.assertNoUnsupportedCashClaim(rationale, false);
+    ComplianceGuardrail.assertNoUnsupportedCashClaim(rationale, ledger.cashEvidence());
 
     return new GrowthDecisionResult(
         merchantId,
@@ -232,10 +243,7 @@ public class MerchantGrowthDecisionEngine {
         reliability.name(),
         selectedOpp,
         recommendedAction,
-        "INSUFFICIENT_DATA".equals(selectedOpp) ? "No product recommended until data improves"
-            : "NO_ACTION_REQUIRED".equals(selectedOpp) ? "No product change needed"
-            : topOption.productName()
-                + (topOption.requiresCatalogConfirmation() ? " [Requires catalog confirmation]" : ""),
+        productFit,
         merchantBenefit,
         paytmBenefit,
         costsAndRisks,
@@ -252,32 +260,30 @@ public class MerchantGrowthDecisionEngine {
   private List<ProductFitOption> rankProductOptions(
       MerchantFeatures f,
       MlPrediction pred,
-      PaymentMixReport mix,
-      PredictionReliability reliability) {
+      PaymentMixReport mix) {
     List<ProductFitOption> list = new ArrayList<>();
     int mlBoost = (int) Math.round(pred.opportunityConfidence() * 35.0);
-    int relPenalty = reliability == PredictionReliability.LOW_CONFIDENCE ? -15 : 0;
 
-    int qrScore = 40 + mlBoost + relPenalty
+    int qrScore = 40 + mlBoost
         + (f.upiCountShare() >= 0.60 ? 15 : 0)
         + (mix.paytmPaymentSharePct() != null && mix.paytmPaymentSharePct() < 50.0 ? 15 : 0);
     list.add(new ProductFitOption("PAYTM_DYNAMIC_QR_SOUNDBOX", "Paytm Dynamic QR & Soundbox",
         f.upiCountShare() >= 0.30, false,
         "Fits merchants with strong in-store UPI volume needing instant audio confirmation or share growth.", qrScore));
 
-    int pgScore = 35 + mlBoost + relPenalty
+    int pgScore = 35 + mlBoost
         + (pred.anomalous() || f.highTicketFailedCount() >= 2 ? 22 : 0)
         + (f.highTicketOver2kShare() >= 0.25 ? 12 : 0);
     list.add(new ProductFitOption("PAYTM_PG_SUPER_ROUTER", "Paytm Payment Gateway / Fallback Routing",
         f.transactionCount() >= 5, true,
         "Fits merchants with high-ticket failures or checkout drop-offs requiring resilient routing.", pgScore));
 
-    int posScore = 30 + mlBoost + relPenalty + (f.upiCountShare() < 0.70 ? 18 : 0);
+    int posScore = 30 + mlBoost + (f.upiCountShare() < 0.70 ? 18 : 0);
     list.add(new ProductFitOption("PAYTM_ALL_IN_ONE_POS", "Paytm All-in-One POS / Card Acceptance",
         f.upiCountShare() < 0.85, false,
         "Fits merchants with meaningful card / high-ticket counter volume.", posScore));
 
-    int linkScore = 25 + mlBoost + relPenalty + (f.pendingSettlementInr() > 0.0 ? 15 : 0);
+    int linkScore = 25 + mlBoost + (f.pendingSettlementInr() > 0.0 ? 15 : 0);
     list.add(new ProductFitOption("PAYTM_PAYMENT_LINKS_RECON", "Paytm Payment Links & Settlement Reconciliation",
         true, true,
         "Fits merchants needing remote collections or tighter settlement tracking.", linkScore));
@@ -306,13 +312,6 @@ public class MerchantGrowthDecisionEngine {
       case "PAYTM_PAYMENT_LINKS_RECON" -> "SETTLEMENT_RELATED_OPPORTUNITY";
       default -> "QR_POS_GATEWAY_PRODUCT_FIT";
     };
-  }
-
-  private boolean isConsumerOutgoing(Transaction t) {
-    return t.getCustomerLabel() != null
-        && t.getCustomerLabel().startsWith("Paid to ")
-        && !"DEMO_STORE".equals(t.getMerchantId())
-        && (t.getMerchantId() == null || !t.getMerchantId().startsWith("SYNTH_"));
   }
 
   private double round4(double v) {

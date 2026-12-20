@@ -227,3 +227,21 @@ tbody tr:hover { background: #f8faff; }
   .workspace-header { margin: 0 -15px; padding: 15px; }
   .panel { padding: 18px; }
 }
+
+/* Review insights: provider attribution for observed failures only. */
+.mix-review-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 14px;
+  margin: 14px 0;
+}
+.mix-review { background: #f5f6f8; border-radius: 12px; padding: 18px; font-size: 14px; }
+.mix-review.capture { background: #eff6ff; }
+.mix-review.hold { background: #edf9f5; }
+.mix-review h4 { margin: 0; font-size: 15px; }
+.mix-review.capture h4 { color: #0759bb; }
+.mix-review.hold h4 { color: #087557; }
+.mix-review strong { display: block; margin: 8px 0 4px; font: 800 24px Manrope, sans-serif; overflow-wrap: anywhere; }
+.mix-causes { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; border-top: 1px solid #1422381c; padding-top: 10px; }
+.mix-causes b { margin-left: 4px; }
+#captureHoldBody > small { color: #596274; font-size: 13px; }

@@ -23,6 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -36,9 +37,16 @@ public class AnalyticsService {
   private static final String STATUS_FAILED = "FAILED";
 
   private final TransactionRepository repo;
+  private final PaymentMixAnalyticsService paymentMix;
 
   public AnalyticsService(TransactionRepository repo) {
+    this(repo, null);
+  }
+
+  @Autowired
+  public AnalyticsService(TransactionRepository repo, PaymentMixAnalyticsService paymentMix) {
     this.repo = repo;
+    this.paymentMix = paymentMix != null ? paymentMix : new PaymentMixAnalyticsService(repo, null, null);
   }
 
   public SmartAnalyticsResponse getSmartAnalytics() {
@@ -49,7 +57,12 @@ public class AnalyticsService {
     String mid = (merchantId == null || merchantId.isBlank())
         ? Transaction.DEFAULT_DEMO_MERCHANT_ID
         : merchantId.trim();
-    List<Transaction> all = repo.findByMerchantIdOrderByTransactionTimeDesc(mid);
+    List<Transaction> receipts = repo.findByMerchantIdOrderByTransactionTimeDesc(mid).stream()
+        .filter(t -> !PaymentMixAnalyticsService.isConsumerOutgoing(t))
+        .toList();
+    List<Transaction> all = receipts.stream()
+        .filter(t -> !"UNKNOWN".equalsIgnoreCase(t.getStatus()))
+        .toList();
     LocalDate today = LocalDate.now();
 
     PeriodComparison weekly = comparePeriods("Last 7 Days vs Previous 7 Days", all, today, 7);
@@ -58,11 +71,18 @@ public class AnalyticsService {
     List<ChannelReliability> channelReliability = computeChannelReliability(all);
     List<FailureReasonStat> failureReasons = computeFailureReasons(all);
     PeakActivity peakActivity = computePeakActivity(all);
-    PaymentMixEconomics economics = computePaymentMixEconomics(all);
+    var mix = paymentMix.analyzeTransactions(mid, receipts);
+    PaymentMixEconomics economics = computePaymentMixEconomics(all, mix.paytmPaymentSharePct());
     List<AnomalyAlert> anomalies = detectAnomalies(all);
     List<GrowthRecommendation> recommendations =
         buildRecommendations(channelReliability, failureReasons, peakActivity, economics);
-    String summary = buildBusinessSummary(weekly, monthly, peakActivity, economics, failureReasons);
+    String summary = all.isEmpty()
+        ? "No reported payment statuses. Success and failure rates are unavailable."
+        : buildBusinessSummary(weekly, monthly, peakActivity, economics, failureReasons);
+    if (receipts.size() > all.size()) {
+      summary += " Excluded " + (receipts.size() - all.size()) + " receipts with unknown status.";
+    }
+    summary += " " + mix.paytmShareExplanation();
 
     return new SmartAnalyticsResponse(
         weekly,
@@ -139,7 +159,7 @@ public class AnalyticsService {
               .entrySet().stream()
               .max(Map.Entry.comparingByValue())
               .map(Map.Entry::getKey)
-              .orElse("None");
+              .orElse(failed > 0 ? "UNKNOWN" : "None");
 
           return new ChannelReliability(
               channel, method, total, failed, failPct, successVol, feePaid, topReason);
@@ -210,23 +230,18 @@ public class AnalyticsService {
     );
   }
 
-  private PaymentMixEconomics computePaymentMixEconomics(List<Transaction> all) {
+  private PaymentMixEconomics computePaymentMixEconomics(List<Transaction> all, Double providerShare) {
     List<Transaction> successful = all.stream()
         .filter(t -> STATUS_SUCCESS.equalsIgnoreCase(t.getStatus()))
         .toList();
 
     BigDecimal totalVol = sumSuccessfulAmount(successful);
     if (totalVol.compareTo(BigDecimal.ZERO) == 0) {
-      return new PaymentMixEconomics(0.0, 0.0, BigDecimal.ZERO, BigDecimal.ZERO);
+      return new PaymentMixEconomics(0.0, null, BigDecimal.ZERO, BigDecimal.ZERO);
     }
 
     BigDecimal upiVol = successful.stream()
         .filter(t -> "UPI".equalsIgnoreCase(t.getPaymentMethod()))
-        .map(Transaction::getAmount)
-        .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-    BigDecimal paytmVol = successful.stream()
-        .filter(t -> t.getPaymentChannel() != null && t.getPaymentChannel().startsWith("PAYTM_"))
         .map(Transaction::getAmount)
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 
@@ -241,9 +256,8 @@ public class AnalyticsService {
         .setScale(2, RoundingMode.HALF_UP);
 
     double upiShare = round1(upiVol.doubleValue() * 100.0 / totalVol.doubleValue());
-    double paytmShare = round1(paytmVol.doubleValue() * 100.0 / totalVol.doubleValue());
-
-    return new PaymentMixEconomics(upiShare, paytmShare, totalFees, estimatedMonthlySavings);
+    // The legacy DTO requires a number. The summary explains withheld shares.
+    return new PaymentMixEconomics(upiShare, providerShare, totalFees, estimatedMonthlySavings);
   }
 
   private List<AnomalyAlert> detectAnomalies(List<Transaction> all) {
@@ -369,7 +383,9 @@ public class AnalyticsService {
       ));
     }
 
-    failureReasons.stream().findFirst().ifPresent(topReason -> recs.add(new GrowthRecommendation(
+    failureReasons.stream()
+        .filter(reason -> !"UNKNOWN".equals(reason.reason()))
+        .findFirst().ifPresent(topReason -> recs.add(new GrowthRecommendation(
         "MEDIUM",
         "Address top failure driver: " + topReason.reason(),
         "Protect ₹" + topReason.lostVolume() + " in at-risk revenue",
@@ -392,7 +408,7 @@ public class AnalyticsService {
     return String.format(
         "Over the last 7 days, successful volume is ₹%s (%s %.1f%% vs previous week) at a %.1f%% success rate. "
             + "Over the last 30 days, successful volume reached ₹%s. "
-            + "UPI accounts for %.1f%% of volume (Paytm channels: %.1f%%), peak counter traffic occurs between %s on %ss, "
+            + "UPI accounts for %.1f%% of successful volume, peak counter traffic occurs between %s on %ss, "
             + "and the top failure cause is %s.",
         weekly.currentVolume().setScale(0, RoundingMode.HALF_UP),
         weeklyDirection,
@@ -400,7 +416,6 @@ public class AnalyticsService {
         weekly.currentSuccessRate(),
         monthly.currentVolume().setScale(0, RoundingMode.HALF_UP),
         economics.upiVolumeSharePct(),
-        economics.paytmChannelSharePct(),
         peak.peakHourWindow(),
         peak.peakDayOfWeek(),
         topFailure

@@ -120,7 +120,8 @@ class ImpactWorkflowAndControllerTest {
     assertPanelDashboard(auth);
     assertThat(panelPdf(auth, "measured"))
         .contains(batch, "Comparability Status VALID", "Synthetic simulation only",
-            "INR 398,033.00", "91.67%", "INR 10,694.00")
+            "INR 398,033.00", "91.67%", "INR 10,694.00",
+            "30-day equivalent", "Prior-volume baseline", "The baseline was closer on this batch.")
         .doesNotContain("INVALID_COMPARISON", "INSUFFICIENT_DATA");
   }
 
@@ -137,7 +138,17 @@ class ImpactWorkflowAndControllerTest {
         .andExpect(jsonPath("$.summary.pendingSettlementCount").value(2))
         .andExpect(jsonPath("$.summary.pendingSettlementAmount").value(7999.0));
     mockMvc.perform(get("/api/copilot/payment-mix").header("Authorization", auth))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.paytmPaymentSharePct").value(43.18));
+        .andExpect(status().isOk()).andExpect(jsonPath("$.paytmPaymentSharePct").value(43.18))
+        .andExpect(jsonPath("$.captureHold.synthetic").value(true))
+        .andExpect(jsonPath("$.captureHold.failedCount").value(12))
+        .andExpect(jsonPath("$.captureHold.failedAmountInr").value(108567.0))
+        .andExpect(jsonPath("$.captureHold.capture.count").value(7))
+        .andExpect(jsonPath("$.captureHold.capture.amountInr").value(64874.0))
+        .andExpect(jsonPath("$.captureHold.capture.bankTimeouts").value(4))
+        .andExpect(jsonPath("$.captureHold.hold.upiLimits").value(1))
+        .andExpect(jsonPath("$.captureHold.hold.flowCounts.QR").value(5))
+        .andExpect(jsonPath("$.captureHold.hold.amountInr").value(43693.0))
+        .andExpect(jsonPath("$.captureHold.unclassified.count").value(0));
     mockMvc.perform(get("/api/copilot/weekly-summary").header("Authorization", auth))
         .andExpect(status().isOk()).andExpect(jsonPath("$.paymentMix.paytmSharePct").value(43.18));
   }
@@ -154,6 +165,7 @@ class ImpactWorkflowAndControllerTest {
       assertThat(text).contains("SYNTHETIC DEMONSTRATION DATA", "72 txns", "83.3% success", "16.7% failure", "60 success, 12 failed",
           "INR 348,374.00", "INR 456,941.00", "12 failed / 54 attempts", "INR 7,999.00", "2 pending",
           "Paytm share of classified value 43.2%", "INR 108,567.00", "INR 70,568.55", "Scenario assumes 65%")
+          .contains("Capture / other providers 7 INR 64,874.00 4 3", "Hold / Paytm 5 INR 43,693.00 4 1")
           .doesNotContain("Confidence 100.0%", "80% band:", "PANEL-SYN-", "SIM-POST-");
       return text;
     }

@@ -34,15 +34,12 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import jakarta.persistence.EntityNotFoundException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -59,10 +56,6 @@ import org.springframework.stereotype.Service;
 public class CopilotService {
 
   private static final Logger log = LoggerFactory.getLogger(CopilotService.class);
-
-  private static final BigDecimal MONTHLY_ELIGIBILITY_THRESHOLD = new BigDecimal("100000.00");
-  private static final BigDecimal LARGE_UPI_TICKET_THRESHOLD = new BigDecimal("2000.00");
-  private static final BigDecimal SCENARIO_MDR_RATE = new BigDecimal("0.003"); // 0.30% announced scenario
 
   private final TransactionRepository txRepo;
   private final MerchantUserRepository userRepo;
@@ -140,7 +133,7 @@ public class CopilotService {
     MerchantUser user = loadUser(ownerSub);
     String mid = user.getActiveMerchantId();
     List<Transaction> all = txRepo.findByMerchantIdOrderByTransactionTimeDesc(mid);
-    List<Transaction> collections = all.stream().filter(t -> !isConsumerOutgoing(t)).toList();
+    List<Transaction> collections = all.stream().filter(DecisionLedger::isCollection).toList();
     boolean ready = mlModelRegistry.isReady();
     ModelManifest manifest = mlModelRegistry.getManifest().orElse(null);
 
@@ -148,7 +141,7 @@ public class CopilotService {
     HistoricalSelfComparison historicalComparison = null;
     if (!collections.isEmpty()) {
       MerchantFeatures features = featureExtractor.extract(collections);
-      boolean cashEvidence = hasCashEvidence(collections);
+      boolean cashEvidence = DecisionLedger.hasCashEvidence(collections);
       MlPrediction previewPred = null;
       if (ready) {
         try {
@@ -213,7 +206,7 @@ public class CopilotService {
     MerchantUser user = loadUser(ownerSub);
     String mid = user.getActiveMerchantId();
     List<Transaction> all = txRepo.findByMerchantIdOrderByTransactionTimeDesc(mid);
-    List<Transaction> collections = all.stream().filter(t -> !isConsumerOutgoing(t)).toList();
+    List<Transaction> collections = all.stream().filter(DecisionLedger::isCollection).toList();
     LocalDateTime now = LocalDateTime.now();
     String actorLabel = resolveActor(user, ownerSub);
 
@@ -223,21 +216,10 @@ public class CopilotService {
 
     MerchantFeatures features = featureExtractor.extract(collections);
     MlPrediction prediction = mlModelRegistry.predict(features);
-    LedgerMetrics ledger = computeLedgerMetrics(collections);
-    boolean cashEvidence = hasCashEvidence(collections);
-
-    IntelligenceBundle bundle = intelligenceEngine.analyze(
-        features,
-        prediction,
-        ledger.eligibleAbove1L(),
-        ledger.monthlyUpiVolume(),
-        ledger.largeUpiCount(),
-        ledger.largeUpiVolume(),
-        ledger.atRiskCount(),
-        ledger.atRiskVolume(),
-        ledger.projectedMdrCost(),
-        cashEvidence
-    );
+    DecisionLedger input = DecisionLedger.from(collections);
+    LedgerMetrics ledger = input.metrics();
+    boolean cashEvidence = input.cashEvidence();
+    IntelligenceBundle bundle = intelligenceEngine.analyze(features, prediction, input);
 
     var plan = bundle.selected();
     var structured = bundle.structuredEvidence();
@@ -288,7 +270,7 @@ public class CopilotService {
         truncate(prediction.opportunityType(), 64),
         prediction.anomalous(),
         Double.isFinite(prediction.anomalyScore()) ? prediction.anomalyScore() : 0.0,
-        Double.isFinite(prediction.opportunityConfidence()) ? prediction.opportunityConfidence() : 0.5,
+        Double.isFinite(prediction.opportunityConfidence()) ? prediction.opportunityConfidence() : 0.0,
         safeMoney(prediction.projected30dVolumeInr()),
         safeMoney(prediction.forecastLowerInr()),
         safeMoney(prediction.forecastUpperInr()),
@@ -493,16 +475,11 @@ public class CopilotService {
     String note;
     BigDecimal measured = null;
     if (postDecisionSuccess.isEmpty()) {
-      note = "Simulated Activation (Prototype): " + rec.getActionTitle()
-          + " recorded as ACTIVATED in workspace " + rec.getMerchantId()
-          + ". Projected impact: ₹" + rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP)
-          + "/mo (model estimate). Actual measured impact: awaiting new post-approval transaction upload.";
+      note = "Simulated Activation (Prototype). No live product commitment. "
+          + "Awaiting post-approval transactions.";
     } else {
       measured = sumAmounts(postDecisionSuccess);
-      note = "Simulated Activation Completed: observed ₹" + measured
-          + " across " + postDecisionSuccess.size()
-          + " newly ingested successful transactions after approval (vs projected ₹"
-          + rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP) + "/mo).";
+      note = "Simulated Activation Completed. " + observedVolumeNote(measured, postDecisionSuccess.size());
     }
 
     lifecycleServiceSafe().transition(rec, DecisionThresholds.LifecycleTarget.ACTIVATE,
@@ -530,10 +507,8 @@ public class CopilotService {
         ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
         : sumAmounts(postDecisionSuccess);
     String summary = postDecisionSuccess.isEmpty()
-        ? "Completed by merchant: no post-approval transaction batch uploaded yet (measured impact ₹0.00 recorded)."
-        : "Lifecycle Completed: measured ₹" + measured + " across " + postDecisionSuccess.size()
-            + " post-approval successful transactions (vs projected ₹"
-            + rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP) + "/mo).";
+        ? "Simulation completed without post-approval data. Impact remains unknown."
+        : "Simulation completed. " + observedVolumeNote(measured, postDecisionSuccess.size());
 
     LocalDateTime now = LocalDateTime.now();
     lifecycleServiceSafe().transition(rec, DecisionThresholds.LifecycleTarget.COMPLETE,
@@ -743,7 +718,7 @@ public class CopilotService {
         ? rec.getApprovedAt()
         : (rec.getDecidedAt() != null ? rec.getDecidedAt() : rec.getCreatedAt());
     return txRepo.findByMerchantIdOrderByTransactionTimeDesc(rec.getMerchantId()).stream()
-        .filter(t -> !isConsumerOutgoing(t))
+        .filter(DecisionLedger::isCollection)
         .filter(t -> "SUCCESS".equalsIgnoreCase(t.getStatus()))
         .filter(t -> t.getTransactionTime() != null && t.getTransactionTime().isAfter(cutoff))
         .toList();
@@ -754,14 +729,6 @@ public class CopilotService {
         .map(Transaction::getAmount)
         .reduce(BigDecimal.ZERO, BigDecimal::add)
         .setScale(2, RoundingMode.HALF_UP);
-  }
-
-  private boolean hasCashEvidence(List<Transaction> collections) {
-    return collections.stream().anyMatch(t -> {
-      String m = t.getPaymentMethod() != null ? t.getPaymentMethod().toUpperCase(Locale.ROOT) : "";
-      String c = t.getPaymentChannel() != null ? t.getPaymentChannel().toUpperCase(Locale.ROOT) : "";
-      return m.contains("CASH") || c.contains("CASH");
-    });
   }
 
   private String resolveActor(MerchantUser user, String ownerSub) {
@@ -782,98 +749,18 @@ public class CopilotService {
   }
 
   LedgerMetrics computeLedgerMetrics(List<Transaction> collections) {
-    List<Transaction> successful = collections.stream()
-        .filter(t -> "SUCCESS".equalsIgnoreCase(t.getStatus()))
-        .toList();
-    List<Transaction> upiSuccess = successful.stream().filter(this::isUpi).toList();
+    return DecisionLedger.from(collections).metrics();
+  }
 
-    LocalDate latestDate = collections.stream()
-        .map(t -> t.getTransactionTime() != null ? t.getTransactionTime().toLocalDate() : LocalDate.now())
-        .max(LocalDate::compareTo)
-        .orElse(LocalDate.now());
-    LocalDate window30Start = latestDate.minusDays(29);
-
-    BigDecimal trailing30Upi = upiSuccess.stream()
-        .filter(t -> t.getTransactionTime() != null && !t.getTransactionTime().toLocalDate().isBefore(window30Start))
-        .map(Transaction::getAmount)
-        .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-    BigDecimal monthlyUpiVolume = trailing30Upi.setScale(2, RoundingMode.HALF_UP);
-    boolean eligibleAbove1L = monthlyUpiVolume.compareTo(MONTHLY_ELIGIBILITY_THRESHOLD) >= 0;
-
-    // Successful large UPI tickets are exposure only, never recoverable / at-risk volume.
-    BigDecimal largeUpiExposureInr = upiSuccess.stream()
-        .filter(t -> t.getTransactionTime() != null
-            && !t.getTransactionTime().toLocalDate().isBefore(window30Start)
-            && !t.getTransactionTime().toLocalDate().isAfter(latestDate))
-        .filter(t -> t.getAmount().compareTo(LARGE_UPI_TICKET_THRESHOLD) > 0)
-        .map(Transaction::getAmount)
-        .reduce(BigDecimal.ZERO, BigDecimal::add)
-        .setScale(2, RoundingMode.HALF_UP);
-    long largeUpiCount = upiSuccess.stream()
-        .filter(t -> t.getTransactionTime() != null
-            && !t.getTransactionTime().toLocalDate().isBefore(window30Start)
-            && !t.getTransactionTime().toLocalDate().isAfter(latestDate))
-        .filter(t -> t.getAmount().compareTo(LARGE_UPI_TICKET_THRESHOLD) > 0)
-        .count();
-
-    // At-risk is strictly FAILED high-ticket UPI, not successful exposure.
-    List<Transaction> atRiskTx = collections.stream()
-        .filter(t -> t.getTransactionTime() != null
-            && !t.getTransactionTime().toLocalDate().isBefore(window30Start)
-            && !t.getTransactionTime().toLocalDate().isAfter(latestDate))
-        .filter(t -> t.getAmount().compareTo(LARGE_UPI_TICKET_THRESHOLD) > 0)
-        .filter(t -> "FAILED".equalsIgnoreCase(t.getStatus()) && isUpi(t))
-        .toList();
-    long atRiskCount = atRiskTx.size();
-    BigDecimal atRiskVolume = atRiskTx.stream()
-        .map(Transaction::getAmount)
-        .reduce(BigDecimal.ZERO, BigDecimal::add)
-        .setScale(2, RoundingMode.HALF_UP);
-
-    BigDecimal projectedMdr = eligibleAbove1L
-        ? largeUpiExposureInr.multiply(SCENARIO_MDR_RATE).setScale(2, RoundingMode.HALF_UP)
-        : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
-
-    return new LedgerMetrics(
-        monthlyUpiVolume,
-        eligibleAbove1L,
-        largeUpiCount,
-        largeUpiExposureInr,
-        largeUpiExposureInr,
-        atRiskCount,
-        atRiskVolume,
-        projectedMdr
-    );
+  private String observedVolumeNote(BigDecimal volume, int count) {
+    return "Observed ₹" + volume + " across " + count
+        + " successful post-approval transactions. This does not establish incremental recovery.";
   }
 
   private String buildApprovedOutcome(CopilotRecommendation rec) {
-    String actionLabel = switch (rec.getRecommendedAction()) {
-      case "UPI_EMI" -> "Simulated Activation: Zero-surcharge UPI / Credit EMI approved for checkouts above ₹2,000";
-      case "WORKING_CAPITAL_CREDIT" -> "Simulated Activation: Merchant Working Capital Credit workflow approved";
-      case "INSTANT_SETTLEMENT" -> "Simulated Activation: Priority Same-Day Instant Settlement approved";
-      default -> "Approved: Zero-MDR UPI monitoring maintained (no change needed)";
-    };
-    return String.format(Locale.ROOT,
-        "%s for workspace %s. Projected monthly retained volume: ₹%s (model estimate, not guaranteed) across %d elevated-risk orders. Actual measured impact: pending next post-approval transaction batch.",
-        actionLabel,
-        rec.getMerchantId(),
-        rec.getProjectedRetainedMonthlyInr().setScale(0, RoundingMode.HALF_UP),
-        rec.getAtRiskCount()
-    );
-  }
-
-  private boolean isUpi(Transaction t) {
-    return "UPI".equalsIgnoreCase(t.getPaymentMethod())
-        || (t.getPaymentChannel() != null && t.getPaymentChannel().toUpperCase(Locale.ROOT).contains("UPI"));
-  }
-
-  private boolean isConsumerOutgoing(Transaction t) {
-    if (t.getPaymentChannel() == null) {
-      return false;
-    }
-    String ch = t.getPaymentChannel().toUpperCase(Locale.ROOT);
-    return ch.endsWith("_PAID") || ch.endsWith("_DEBIT");
+    return "Simulated Activation approved for review only. " + rec.getActionTitle()
+        + ". No live product commitment. Hypothetical scenario ₹"
+        + rec.getProjectedRetainedMonthlyInr() + ". Actual impact remains unknown.";
   }
 
   private MerchantUser loadUser(String ownerSub) {

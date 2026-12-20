@@ -15,6 +15,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -38,6 +39,8 @@ public class MerchantImpactMeasurementService {
   private static final BigDecimal HIGH_TICKET_INR = new BigDecimal("2000.00");
   private static final int MIN_VALID_TXNS = DecisionThresholds.MIN_TXNS_FOR_INFERENCE;
   private static final long MIN_OBSERVED_DAYS = DecisionThresholds.MIN_DAYS_FOR_INFERENCE;
+  private static final int FORECAST_DAYS = 30;
+  private static final String SYNTHETIC_DISCLOSURE = "Synthetic simulation only. Generated follow-up data.";
 
   public record PeriodMetrics(
       int txCount,
@@ -175,9 +178,7 @@ public class MerchantImpactMeasurementService {
           null, null, null, null, null, 0L, null, null, null, false);
     }
 
-    long durationDays = (minTime != null && maxTime != null)
-        ? Math.max(1L, Duration.between(minTime, maxTime).toDays() + 1L)
-        : 1L;
+    long durationDays = periodDays(minTime, maxTime);
 
     BigDecimal totalVol = BigDecimal.ZERO;
     BigDecimal successVol = BigDecimal.ZERO;
@@ -278,6 +279,10 @@ public class MerchantImpactMeasurementService {
     List<String> warnings = new ArrayList<>();
     List<String> blocking = new ArrayList<>();
 
+    if (isSimulation(baseline, postCollections)) {
+      passed.add(SYNTHETIC_DISCLOSURE);
+    }
+
     if (baseline == null) {
       blocking.add("Baseline snapshot is missing; recommendation must be approved with valid history first.");
       return new ComparabilityReport(COMP_INVALID, 0L, 0L, false, passed, warnings, blocking);
@@ -323,14 +328,20 @@ public class MerchantImpactMeasurementService {
       blocking.add("Post-intervention measurement start/end dates are missing or invalid.");
     }
 
+    if (baseline.getMeasurementEnd() != null && post.start() != null
+        && !post.start().isAfter(baseline.getMeasurementEnd())) {
+      blocking.add("The follow-up overlaps the baseline or precedes it.");
+    }
     if (intervention == null || intervention.getActivatedAt() == null) {
       blocking.add("Intervention activation timestamp is missing; activate the recommendation before measuring post-intervention impact.");
     } else if (post.end() != null && !post.end().isAfter(intervention.getActivatedAt())) {
       blocking.add("Post-intervention ledger ends on or before the intervention activation timestamp ("
           + intervention.getActivatedAt() + ").");
     } else if (post.start() != null && post.start().isBefore(intervention.getActivatedAt())) {
-      warnings.add("Post-intervention ledger overlaps the pre-activation period (starts before "
-          + intervention.getActivatedAt() + "); results have limited comparability.");
+      blocking.add("Post-intervention ledger includes transactions before activation.");
+    } else if (baseline.getMeasurementEnd() != null
+        && !baseline.getMeasurementEnd().isBefore(intervention.getActivatedAt())) {
+      blocking.add("The baseline includes transactions at or after activation.");
     } else if (post.start() != null) {
       passed.add("Post-intervention dates follow activation timestamp.");
     }
@@ -347,20 +358,16 @@ public class MerchantImpactMeasurementService {
     passed.add("Sufficient transaction counts in baseline (" + baseline.getTransactionCount()
         + ") and post-intervention (" + post.txCount() + ").");
 
-    boolean normalizeToDaily = false;
-    if (baseDays > 0 && postDays > 0) {
-      double ratio = (double) Math.max(baseDays, postDays) / Math.min(baseDays, postDays);
-      if (ratio > 1.35) {
-        normalizeToDaily = true;
-        warnings.add("Unequal measurement durations (" + baseDays + "d baseline vs " + postDays
-            + "d post); volume and transaction counts are normalized to daily rates.");
-      } else {
-        passed.add("Comparable measurement durations (" + baseDays + "d baseline vs " + postDays + "d post).");
-      }
+    boolean normalizeToDaily = baseDays != postDays;
+    if (normalizeToDaily) {
+      warnings.add("Unequal measurement durations (" + baseDays + "d baseline vs " + postDays
+          + "d post). Volume and transaction counts are normalized to daily rates.");
+    } else {
+      passed.add("Equal measurement durations (" + baseDays + " days each).");
     }
 
-    if (!baseline.isSettlementMetricsAvailable() || !post.settlementMetricsAvailable()) {
-      warnings.add("Settlement timestamps or statuses were unavailable in one or both periods; settlement deltas are omitted.");
+    if (baseline.isSettlementMetricsAvailable() != post.settlementMetricsAvailable()) {
+      warnings.add("Settlement data was available in only one period. Settlement deltas are omitted.");
     }
 
     String status = warnings.isEmpty() ? COMP_VALID : COMP_LIMITED;
@@ -465,100 +472,77 @@ public class MerchantImpactMeasurementService {
       List<Transaction> postCollections,
       ComparabilityReport comparability) {
 
-    if (rec == null || rec.getProjected30dVolumeInr() == null
-        || rec.getProjected30dVolumeInr().compareTo(BigDecimal.ZERO) <= 0) {
+    String disclosure = isSimulation(baseline, postCollections) ? "Synthetic simulation only. " : "";
+    String uncertainty = "The ML model was trained on synthetic data. ";
+    if (rec == null || rec.getProjected30dVolumeInr() == null || rec.getProjected30dVolumeInr().signum() <= 0) {
       return new ForecastVsActualReport(
-          false, null, null, null,
-          rec != null ? rec.getAnalyzedAt() : null,
-          30, rec != null ? rec.getModelVersion() : null,
-          null, null, null, null,
-          "Original forecast was unavailable or ₹0.",
-          "Forecast-vs-actual comparison skipped because no valid model forecast exists."
-      );
+          false, null, null, null, rec != null ? rec.getAnalyzedAt() : null,
+          FORECAST_DAYS, rec != null ? rec.getModelVersion() : null, null, null, null, null,
+          uncertainty + "Original forecast was unavailable or non-positive.",
+          disclosure + "Forecast comparison skipped because no valid model forecast exists.");
     }
 
     PeriodMetrics post = computePeriodMetrics(postCollections);
-    BigDecimal baselineSucc = baseline != null ? baseline.getSuccessfulVolumeInr() : null;
-    BigDecimal postSucc = post.successfulVolumeInr();
-    BigDecimal baselineToPostChange = (baselineSucc != null && postSucc != null)
-        ? postSucc.subtract(baselineSucc).setScale(2, RoundingMode.HALF_UP)
-        : null;
-
-    String uncertaintyNote = (rec.getForecastLowerInr() != null && rec.getForecastUpperInr() != null)
-        ? String.format(Locale.ROOT, "Original conformal band: ₹%.0f – ₹%.0f (empirical ~73.4%% test coverage; estimate, not guaranteed).",
-            rec.getForecastLowerInr().doubleValue(), rec.getForecastUpperInr().doubleValue())
+    BigDecimal forecast = rec.getProjected30dVolumeInr();
+    BigDecimal observed = post.successfulVolumeInr();
+    long postDays = post.durationDays();
+    long priorDays = baseline == null ? 0 : baselineDays(baseline);
+    uncertainty += (rec.getForecastLowerInr() != null && rec.getForecastUpperInr() != null)
+        ? String.format(Locale.ROOT, "Original conformal band ₹%.2f to ₹%.2f. Coverage is not guaranteed.",
+            rec.getForecastLowerInr(), rec.getForecastUpperInr())
         : "Original forecast uncertainty band was not recorded.";
 
-    if (COMP_INVALID.equals(comparability.status()) || COMP_INSUFFICIENT.equals(comparability.status())
-        || postSucc == null) {
-      return new ForecastVsActualReport(
-          false,
-          rec.getProjected30dVolumeInr(),
-          rec.getForecastLowerInr(),
-          rec.getForecastUpperInr(),
-          rec.getAnalyzedAt(),
-          30,
-          rec.getModelVersion(),
-          postSucc,
-          null,
-          null,
-          baselineToPostChange,
-          uncertaintyNote,
-          "Forecast error omitted because post-intervention period is not comparable (" + comparability.status() + ")."
-      );
+    String skip = null;
+    if (comparability == null || !(COMP_VALID.equals(comparability.status()) || COMP_LIMITED.equals(comparability.status()))
+        || baseline == null || !baseline.isAvailable() || baseline.getSuccessfulVolumeInr() == null
+        || priorDays < MIN_OBSERVED_DAYS || observed == null || post.txCount() < MIN_VALID_TXNS
+        || priorDays != comparability.baselineDurationDays() || postDays != comparability.postDurationDays()) {
+      skip = "No comparable baseline and follow-up periods are available.";
+    } else if (postDays < 7) {
+      skip = "The follow-up window (" + postDays + " days) is shorter than 7 days.";
+    } else if (rec.getAnalyzedAt() != null && baseline.getMeasurementEnd().isAfter(rec.getAnalyzedAt())) {
+      skip = "The approval baseline contains transactions dated after the forecast.";
+    }
+    if (skip != null) {
+      return new ForecastVsActualReport(false, forecast, rec.getForecastLowerInr(), rec.getForecastUpperInr(),
+          rec.getAnalyzedAt(), FORECAST_DAYS, rec.getModelVersion(), observed, null, null, null,
+          uncertainty, disclosure + "Forecast comparison skipped. " + skip);
     }
 
-    long postDays = Math.max(1L, comparability.postDurationDays());
-    if (postDays < 7L) {
-      return new ForecastVsActualReport(
-          false,
-          rec.getProjected30dVolumeInr(),
-          rec.getForecastLowerInr(),
-          rec.getForecastUpperInr(),
-          rec.getAnalyzedAt(),
-          30,
-          rec.getModelVersion(),
-          postSucc,
-          null,
-          null,
-          baselineToPostChange,
-          uncertaintyNote,
-          "Forecast error omitted: post-intervention window (" + postDays + " days) is shorter than 7 days for 30-day horizon comparison."
-      );
+    // Both estimates face the same successful-volume target. Keep the raw upload and signed ML
+    // error in their existing fields. A percentage relative to each forecast would bias the ranking.
+    BigDecimal target = scaleTo30Days(observed, postDays);
+    BigDecimal prior = scaleTo30Days(baseline.getSuccessfulVolumeInr(), priorDays);
+    BigDecimal error = target.subtract(forecast).setScale(2, RoundingMode.HALF_UP);
+    Double errorPct = round2Pct(error.doubleValue() * 100.0 / forecast.doubleValue());
+    BigDecimal priorError = target.subtract(prior);
+    int order = error.abs().compareTo(priorError.abs());
+    String result = order == 0 ? "Absolute errors were equal."
+        : order < 0 ? "ML was closer on this batch." : "The baseline was closer on this batch.";
+    String explanation = disclosure + String.format(Locale.ROOT,
+        "Observed successful volume ₹%.2f over %d days (30-day equivalent ₹%.2f). "
+            + "ML forecast ₹%.2f, absolute error ₹%.2f. "
+            + "Prior-volume baseline (%d days scaled to 30 days) ₹%.2f, absolute error ₹%.2f. "
+            + "%s One observation cannot establish model superiority or intervention impact.",
+        observed, postDays, target, forecast, error.abs(), priorDays, prior, priorError.abs(), result);
+
+    if (postDays != FORECAST_DAYS || rec.getAnalyzedAt() == null
+        || !post.start().toLocalDate().equals(rec.getAnalyzedAt().toLocalDate().plusDays(1))) {
+      uncertainty += " This is a rate-based proxy. The batch does not establish the actual next 30 days.";
     }
+    BigDecimal change = observed.subtract(baseline.getSuccessfulVolumeInr());
+    if (priorDays != postDays) {
+      change = priorError;
+      uncertainty += " Baseline-to-post change uses 30-day equivalents for both periods.";
+    }
+    return new ForecastVsActualReport(true, forecast, rec.getForecastLowerInr(), rec.getForecastUpperInr(),
+        rec.getAnalyzedAt(), FORECAST_DAYS, rec.getModelVersion(), observed, error, errorPct, change,
+        uncertainty, explanation);
+  }
 
-    BigDecimal comparableObserved = postDays == 30L
-        ? postSucc
-        : postSucc.multiply(BigDecimal.valueOf(30L)).divide(BigDecimal.valueOf(postDays), 2, RoundingMode.HALF_UP);
-    BigDecimal errorInr = comparableObserved.subtract(rec.getProjected30dVolumeInr()).setScale(2, RoundingMode.HALF_UP);
-    Double errorPct = rec.getProjected30dVolumeInr().compareTo(BigDecimal.ZERO) > 0
-        ? round2Pct(errorInr.doubleValue() * 100.0 / rec.getProjected30dVolumeInr().doubleValue())
-        : null;
-
-    String explanation = postDays == 30L
-        ? String.format(Locale.ROOT,
-            "Observed 30d successful volume ₹%.2f vs original 30d forecast ₹%.2f (error %+.2f INR).",
-            comparableObserved.doubleValue(), rec.getProjected30dVolumeInr().doubleValue(), errorInr.doubleValue())
-        : String.format(Locale.ROOT,
-            "Observed %dd successful volume ₹%.2f (30d-equivalent ₹%.2f) vs original 30d forecast ₹%.2f (error %+.2f INR).",
-            postDays, postSucc.doubleValue(), comparableObserved.doubleValue(),
-            rec.getProjected30dVolumeInr().doubleValue(), errorInr.doubleValue());
-
-    return new ForecastVsActualReport(
-        true,
-        rec.getProjected30dVolumeInr(),
-        rec.getForecastLowerInr(),
-        rec.getForecastUpperInr(),
-        rec.getAnalyzedAt(),
-        30,
-        rec.getModelVersion(),
-        postSucc,
-        errorInr,
-        errorPct,
-        baselineToPostChange,
-        uncertaintyNote,
-        explanation
-    );
+  private static BigDecimal scaleTo30Days(BigDecimal amount, long days) {
+    return amount.multiply(BigDecimal.valueOf(FORECAST_DAYS))
+        .divide(BigDecimal.valueOf(days), 2, RoundingMode.HALF_UP);
   }
 
   public ImpactInterpretation interpret(
@@ -602,7 +586,7 @@ public class MerchantImpactMeasurementService {
     }
 
     List<String> limitations = new ArrayList<>(comparability.warnings());
-    if (simulated) {
+    if (simulated || comparability.checksPassed().contains(SYNTHETIC_DISCLOSURE)) {
       headline = "Synthetic simulation only. " + headline;
       limitations.add("The follow-up ledger contains generated transactions. These differences do not measure real merchant outcomes.");
     }
@@ -684,8 +668,17 @@ public class MerchantImpactMeasurementService {
   }
 
   private long baselineDays(RecommendationBaselineSnapshot baseline) {
-    if (baseline.getMeasurementStart() == null || baseline.getMeasurementEnd() == null) return 0L;
-    return Math.max(1L, Duration.between(baseline.getMeasurementStart(), baseline.getMeasurementEnd()).toDays() + 1L);
+    return periodDays(baseline.getMeasurementStart(), baseline.getMeasurementEnd());
+  }
+
+  private static long periodDays(LocalDateTime start, LocalDateTime end) {
+    if (start == null || end == null || end.isBefore(start)) return 0L;
+    return ChronoUnit.DAYS.between(start.toLocalDate(), end.toLocalDate()) + 1L;
+  }
+
+  private static boolean isSimulation(RecommendationBaselineSnapshot baseline, List<Transaction> post) {
+    return (baseline != null && baseline.getMerchantId() != null && baseline.getMerchantId().startsWith("SYNTH_"))
+        || (post != null && post.stream().filter(Objects::nonNull).anyMatch(Transaction::isPanelSample));
   }
 
   private boolean isUpi(Transaction t) {

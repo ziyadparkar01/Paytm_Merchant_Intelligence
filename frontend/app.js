@@ -622,13 +622,13 @@ function renderSmartAnalytics(smart) {
     </article>
     <article>
       <small>Paytm channel share</small>
-      <strong>${econ.paytmChannelSharePct}%</strong>
+      <strong>${econ.paytmChannelSharePct == null ? "Unavailable" : Number(econ.paytmChannelSharePct) + "%"}</strong>
       <small>Overall UPI share: ${econ.upiVolumeSharePct}%</small>
     </article>
     <article>
       <small>Est. monthly MDR savings</small>
       <strong>${formatCurrency(econ.estimatedMonthlyFeeSavingsIfShift)}</strong>
-      <small>90-day fees paid: ${formatCurrency(econ.totalFeesPaid)}</small>
+      <small>Recorded fees: ${formatCurrency(econ.totalFeesPaid)}</small>
     </article>
   `;
 
@@ -693,12 +693,12 @@ function renderReconciliation(recon) {
     </article>
     <article>
       <small>Actual settled</small>
-      <strong>${formatCurrency(s.actualSettledAmount, 2)}</strong>
+      <strong>${pendingBalance(s) == null ? "N/A" : fmtInrOrNa(s.actualSettledAmount)}</strong>
       <small>${s.settledCount} of ${s.totalSuccessfulCount} settled (${s.reconciledRatePct}%)</small>
     </article>
     <article>
       <small>Pending &amp; unmatched</small>
-      <strong>${formatCurrency(Number(s.pendingSettlementAmount) + Number(s.unmatchedAmount), 2)}</strong>
+      <strong>${pendingBalance(s) == null ? "N/A" : formatCurrency(Number(s.pendingSettlementAmount) + Number(s.unmatchedAmount), 2)}</strong>
       <small>${s.pendingSettlementCount} pending · ${s.unmatchedCount} unmatched</small>
     </article>
     <article>
@@ -811,6 +811,12 @@ async function loadCopilotJourney() {
   }
 }
 
+function pendingBalance(summary) {
+  if (summary.totalSuccessfulCount != null &&
+      !(summary.settledCount || summary.pendingSettlementCount || summary.unmatchedCount || summary.discrepancyCount)) return null;
+  return summary.pendingSettlementAmount;
+}
+
 function renderMerchantOverviewStrip(copilotStatus, snapshot, latestRec) {
   const card = document.getElementById("copilotMerchantOverview");
   const grid = document.getElementById("copilotOverviewGrid");
@@ -834,9 +840,10 @@ function renderMerchantOverviewStrip(copilotStatus, snapshot, latestRec) {
   const avgTicket = totalValue / successTx;
   const upiVal = Number(insights?.paymentMethodTotals?.UPI || 0);
   const upiSharePct = totalValue > 0 ? ((upiVal / totalValue) * 100).toFixed(1) : "0.0";
-  const failRatePct = (100 - Number(dash.successRate || 0)).toFixed(1);
+  const failRatePct = dash.totalTransactions && (dash.successfulTransactions || dash.failedTransactions)
+    ? (100 * dash.failedTransactions / dash.totalTransactions).toFixed(1) : null;
   const reconSummary = recon?.summary || recon || {};
-  const pendingAmt = Number(reconSummary.pendingSettlementAmount ?? 0);
+  const pendingAmt = pendingBalance(reconSummary);
   const hist = latestRec?.historicalComparison || copilotStatus?.historicalComparison || null;
 
   if (healthBadge) {
@@ -861,13 +868,13 @@ function renderMerchantOverviewStrip(copilotStatus, snapshot, latestRec) {
     </div>
     <div class="copilot-kpi">
       <small>Payment Failure Rate</small>
-      <strong>${failRatePct}%</strong>
+      <strong>${failRatePct == null ? "N/A" : failRatePct + "%"}</strong>
       <small>${dash.failedTransactions} failed across workspace</small>
     </div>
     <div class="copilot-kpi">
       <small>Pending Settlement</small>
-      <strong>${formatCurrency(pendingAmt)}</strong>
-      <small>${recon?.pendingCount || 0} pending &middot; ${recon?.discrepancyCount || 0} flagged</small>
+      <strong>${fmtInrOrNa(pendingAmt)}</strong>
+      <small>${reconSummary.pendingSettlementCount ?? reconSummary.pendingCount ?? "—"} pending &middot; ${reconSummary.discrepancyCount ?? "—"} flagged</small>
     </div>
   `;
 
@@ -1009,14 +1016,14 @@ function renderTransparencyPanel(modelInfo, latestRec) {
         <small>${escapeHtml(manifest.datasetOrigin)} (${manifest.totalSyntheticSamples} total)</small>
       </div>
       <div class="copilot-kpi">
-        <small>Test Eval (Classifier / SVM / Trend)</small>
+        <small>Synthetic test results</small>
         <strong style="font-size:14px;">${(Number(ev.classifierAccuracy || 0) * 100).toFixed(1)}% Acc &middot; ${(Number(ev.anomalyF1 || 0) * 100).toFixed(1)}% SVM F1</strong>
         <small>Sil ${ev.kmeansSilhouette} &middot; ARI ${ev.kmeansSeedStabilityAri || "—"} &middot; Cov ${(Number(ev.trendInterval80Coverage || 0) * 100).toFixed(1)}%</small>
       </div>
       <div class="copilot-kpi">
         <small>Workspace ML Telemetry</small>
         <strong style="font-size:14px;">${latestRec ? escapeHtml(latestRec.mlSegment || "CLASSIFIED") : "Not run yet"}</strong>
-        <small>${latestRec ? `${escapeHtml(reportReliability(latestRec))} · SVM ${Number(latestRec.anomalyScore || 0).toFixed(3)}` : "Awaiting run"}</small>
+        <small>${latestRec ? `${escapeHtml(reportReliability(latestRec))}${isMissingNumber(latestRec.anomalyScore) || ["UNSUPPORTED_PROFILE", "INSUFFICIENT_DATA"].includes(latestRec.reliabilityStatus || latestRec.dataQuality?.modelReliability) ? "" : " · SVM " + Number(latestRec.anomalyScore).toFixed(3)}` : "Awaiting run"}</small>
       </div>
     </div>
     <div style="margin-bottom:8px;">
@@ -1135,6 +1142,8 @@ function renderCopilotStatus(consent, status, recommendations) {
 
 function actionDisplayName(code) {
   switch (code) {
+    case "HIGH_TICKET_REVIEW":
+      return "Review high-value payment failures";
     case "UPI_EMI":
       return "UPI / Credit EMI (>₹2,000)";
     case "WORKING_CAPITAL_CREDIT":
@@ -1276,13 +1285,13 @@ function renderBusinessAnswers(rec, status, snapshot) {
 
   const successRate = Number(dash.successRate || 0);
   const failed = Number(dash.failedTransactions || 0);
-  const topMethod = insights.topPaymentMethod || "UPI";
+  const topMethod = insights.topPaymentMethod;
   const acceptanceTone = successRate >= 90 ? "good" : (successRate >= 75 ? "info" : "warn");
   const acceptance = {
     tone: acceptanceTone,
     headline: successRate >= 90 ? "Most payments are going through" : "Some payments need attention",
     text: `About ${successRate}% of your payments succeed, and ${failed} did not go through in this workspace.`,
-    detail: `${topMethod} is your most-used payment method.`,
+    detail: topMethod ? `${topMethod} is your most-used payment method.` : "",
   };
 
   let highTicket;
@@ -1302,12 +1311,12 @@ function renderBusinessAnswers(rec, status, snapshot) {
     highTicket = {
       tone: "info",
       headline: "A closer look at larger orders",
-      text: `${Number(rec.atRiskCount || 0)} transaction(s) and ${formatCurrency(rec.largeUpiExposureInr || rec.largeUpiVolume || 0)} of high-value UPI activity may be at risk.`,
+      text: `${rec.atRiskCount ?? "Unknown"} failed high-value UPI attempts in the latest 30 days, totalling ${fmtInrOrNa(rec.atRiskVolume)}.`,
       detail: "More transaction history would sharpen this view.",
     };
   }
 
-  const pendingAmt = Number(recon.pendingSettlementAmount || rec.pendingSettlementAmount || 0);
+  const pendingAmt = pendingBalance(recon);
   const discrepancies = Number(recon.discrepancyCount ?? 0);
   const unmatched = Number(recon.unmatchedCount ?? 0);
   const settlement = {
@@ -1315,7 +1324,7 @@ function renderBusinessAnswers(rec, status, snapshot) {
     headline: discrepancies > 0
       ? "Some settlements need a second look"
       : (pendingAmt > 0 ? "Money is still on its way" : "Settlements look clean"),
-    text: `${formatCurrency(pendingAmt)} is pending settlement; ${unmatched} record(s) are unmatched and ${discrepancies} have a settlement discrepancy.`,
+    text: `${fmtInrOrNa(pendingAmt)} pending across ${recon.pendingSettlementCount ?? recon.pendingCount ?? "unknown"} payments; ${unmatched} record(s) are unmatched and ${discrepancies} have a settlement discrepancy.`,
     detail: discrepancies > 0
       ? "Checking these can shorten the time money takes to reach you."
       : (unmatched > 0 ? "Unmatched records need reconciliation." : "No unmatched records or settlement discrepancies were flagged."),
@@ -1328,7 +1337,12 @@ function renderBusinessAnswers(rec, status, snapshot) {
     detail: rec.actionTitle ? `Suggested step: ${rec.actionTitle}` : "",
   };
 
-  const blocks = [acceptance, highTicket, settlement, opportunity];
+  const blocks = [
+    snapshot?.dashboard && (dash.successfulTransactions || failed) ? acceptance : { tone: "info", headline: "Acceptance unavailable", text: "Use a ledger with payment outcomes to measure acceptance." },
+    highTicket,
+    pendingAmt != null ? settlement : { tone: "info", headline: "Settlement unavailable", text: "Settlement data is missing." },
+    opportunity,
+  ];
   body.innerHTML = `<div class="business-answer-grid">${blocks.map((b) => `
     <div class="business-answer tone-${b.tone}">
       <div class="answer-headline">${escapeHtml(b.headline)}</div>
@@ -1407,13 +1421,22 @@ function renderActionReviewCard(rec) {
     lifecycleBar.classList.add("hidden");
   }
 
+  const blocked = ["UNSUPPORTED_PROFILE", "INSUFFICIENT_DATA"].includes(rec.reliabilityStatus || rec.dataQuality?.modelReliability)
+    || ["NO_ACTION", "INSUFFICIENT_DATA", "NO_ACTION_EXEMPT"].includes(rec.recommendedAction);
+  if (blocked && ["PENDING_APPROVAL", "APPROVED"].includes(rec.status)) {
+    body.insertAdjacentHTML("beforeend", '<p class="muted">Action withheld. Review the ledger and run analysis again.</p>');
+    return;
+  }
   if (rec.status === "PENDING_APPROVAL") {
     decisionBar?.classList.remove("hidden");
     const hint = document.getElementById("decisionHint");
     if (hint) hint.textContent = "Nothing is sent to Paytm. This only records your choice in this prototype.";
     const approveBtn = document.getElementById("approveCopilotBtn");
     const rejectBtn = document.getElementById("rejectCopilotBtn");
-    if (approveBtn) approveBtn.onclick = () => handleCopilotDecision(rec.id, "approve");
+    if (approveBtn) {
+      approveBtn.textContent = "Approve simulation";
+      approveBtn.onclick = () => handleCopilotDecision(rec.id, "approve");
+    }
     if (rejectBtn) rejectBtn.onclick = () => handleCopilotDecision(rec.id, "reject");
   } else if (rec.status === "APPROVED") {
     if (lifecycleBar) {
@@ -1635,12 +1658,12 @@ function renderDecisionAuditCard(recommendations, rec, outcomeCard, outcomeBody,
   outcomeBody.innerHTML = `
     <div class="impact-split">
       <div class="copilot-kpi">
-        <small>Projected Monthly Impact (Model Estimate, Not Guaranteed)</small>
+        <small>Illustrative monthly scenario · Assumptions only</small>
         <strong>${formatCurrency(rec.projectedRetainedMonthlyInr)}/mo</strong>
         <small>${escapeHtml(rec.merchantBenefitSummary)}</small>
       </div>
       <div class="copilot-kpi">
-        <small>Actual Measured Impact (Verified Ledger Delta)</small>
+        <small>Observed change after approval</small>
         ${actualImpactHtml}
       </div>
     </div>
@@ -2008,8 +2031,8 @@ function renderImpactForecastVsActual(forecastVsActual) {
     <div class="impact-kv-grid">
       <div class="impact-kv"><small>Original Forecast</small><strong>${escapeHtml(formatOptionalCurrency(forecastVsActual.originalForecastInr, 2))}</strong></div>
       <div class="impact-kv"><small>Uncertainty Range</small><strong>${escapeHtml(rangeStr)}</strong></div>
-      <div class="impact-kv"><small>Observed Post Result</small><strong>${escapeHtml(formatOptionalCurrency(forecastVsActual.observedPostResultInr, 2))}</strong></div>
-      <div class="impact-kv"><small>Forecast Error</small><strong>${escapeHtml(formatOptionalCurrency(forecastVsActual.forecastErrorInr, 2))}${escapeHtml(errPctStr)}</strong></div>
+      <div class="impact-kv"><small>Follow-up volume (uploaded period)</small><strong>${escapeHtml(formatOptionalCurrency(forecastVsActual.observedPostResultInr, 2))}</strong></div>
+      <div class="impact-kv"><small>30-day equivalent minus forecast</small><strong>${escapeHtml(formatOptionalCurrency(forecastVsActual.forecastErrorInr, 2))}${escapeHtml(errPctStr)}</strong></div>
       <div class="impact-kv"><small>Baseline-to-Post Change</small><strong>${escapeHtml(formatOptionalCurrency(forecastVsActual.baselineToPostChangeInr, 2))}</strong></div>
       <div class="impact-kv"><small>Model Version</small><strong>${escapeHtml(forecastVsActual.modelVersion || "N/A")}</strong></div>
       <div class="impact-kv"><small>Horizon</small><strong>${isMissingNumber(forecastVsActual.forecastHorizonDays) ? "N/A" : `${forecastVsActual.forecastHorizonDays} days`}</strong></div>
@@ -2292,7 +2315,8 @@ async function loadDashboard() {
 
     document.getElementById("totalValue").textContent = formatCurrency(dashboard.totalTransactionValue);
     document.getElementById("totalCount").textContent = dashboard.totalTransactions;
-    document.getElementById("successRate").textContent = `${dashboard.successRate}%`;
+    document.getElementById("successRate").textContent = dashboard.successfulTransactions || dashboard.failedTransactions
+      ? `${dashboard.successRate}%` : "N/A";
     document.getElementById("failedCount").textContent = dashboard.failedTransactions;
 
     const emptyBanner = document.getElementById("emptyWorkspaceBanner");
@@ -2965,7 +2989,51 @@ function fmtBpsOrNa(val) {
   return Number.isFinite(num) ? `${num.toFixed(2)} bps` : "N/A";
 }
 
+function renderCaptureHold(report) {
+  const card = document.getElementById("captureHoldCard");
+  const body = document.getElementById("captureHoldBody");
+  const data = report?.captureHold;
+  card.classList.toggle("hidden", !data || !report.totalVolumeCount);
+  body.innerHTML = "";
+  if (!data || !report.totalVolumeCount) return;
+  const share = report.paytmPaymentSharePct;
+  document.getElementById("captureHoldShare").textContent = share == null
+    ? "Paytm share unavailable" : `Paytm · ${Number(share).toFixed(2)}% of identified successful value`;
+  const threshold = formatCurrency(data.thresholdInr);
+  const origin = data.synthetic ? "Synthetic data · " : "";
+  if (!data.failedCount) {
+    body.textContent = `${origin}No failed attempts above ${threshold} recorded in the receipt ledger.`;
+    return;
+  }
+
+  const group = (bucket, title, theme) => {
+    const flows = Object.entries(bucket.flowCounts).map(([key, count]) =>
+      `${escapeHtml(key.replaceAll("_", " "))} × ${Number(count)}`).join(" · ");
+    const other = bucket.count - bucket.bankTimeouts - bucket.upiLimits;
+    const causes = [[bucket.bankTimeouts, "Bank timeouts"], [bucket.upiLimits, "UPI limits"], [other, "Other / unspecified"]]
+      .filter(([count]) => count > 0)
+      .map(([count, label]) => `<span>${label} <b>${Number(count)}</b></span>`).join("");
+    return `<article class="mix-review ${theme}">
+      <h4>${title}</h4>
+      <strong>${fmtInrOrNa(bucket.amountInr)}</strong>
+      <div>${Number(bucket.count)} failed · ${flows}</div>
+      <div class="mix-causes">${causes}</div></article>`;
+  };
+  const decline = report.alerts?.find(a => a.alertKey === "DECLINING_PAYTM_SHARE");
+  const split = [
+    data.capture.count && group(data.capture, "Capture · Other providers", "capture"),
+    data.hold.count && group(data.hold, "Hold · Paytm", "hold"),
+    data.unclassified.count && group(data.unclassified, "Unknown provider", "unclassified")
+  ].filter(Boolean).join("");
+  body.innerHTML = `
+    <p>${origin}<b>${Number(data.failedCount)} failed attempts</b> above ${threshold} totalling <b>${fmtInrOrNa(data.failedAmountInr)}</b> across all receipt methods.</p>
+    <div class="mix-review-grid">${split}</div>
+    ${decline ? `<p>${escapeHtml(decline.evidenceSummary)}</p>` : ""}
+    <small>Failed attempts can include retries. They do not establish lost sales, cash switching or recoverable revenue.</small>`;
+}
+
 function renderPaymentMixCard(report) {
+  renderCaptureHold(report);
   const card = document.getElementById("copilotPaymentMixCard");
   const badge = document.getElementById("paymentMixCoverageBadge");
   const body = document.getElementById("copilotPaymentMixBody");
@@ -3044,7 +3112,7 @@ function renderOpportunityCard(opp, decision) {
     ? `<div class="mix-split-grid" style="margin-top:10px;">
          <div class="mix-subcard">
            <h4>AI Decision Engine (Tribuo ${escapeHtml(decision.modelVersion || "2.1.0")})</h4>
-           <div class="muted"><strong>Segment:</strong> ${escapeHtml(decision.merchantSegment)} · <strong>ML Opp Prob:</strong> ${(Number(decision.opportunityProbability || 0) * 100).toFixed(1)}%</div>
+           <div class="muted"><strong>Segment:</strong> ${escapeHtml(decision.merchantSegment)} · <strong>Reliability:</strong> ${escapeHtml(friendlyReliabilityLabel(decision.predictionReliability))}</div>
            <div class="muted" style="margin-top:4px;"><strong>Product Fit:</strong> ${escapeHtml(decision.productFit || "—")}</div>
            <div class="muted" style="margin-top:4px;"><strong>Merchant Benefit:</strong> ${escapeHtml(decision.merchantBenefit || "")}</div>
            <div class="muted" style="margin-top:4px;"><strong>Paytm Benefit:</strong> ${escapeHtml(decision.paytmBenefit || "")}</div>
@@ -3067,7 +3135,7 @@ function renderOpportunityCard(opp, decision) {
     <p style="margin:6px 0;"><strong>Suggested next action:</strong> ${escapeHtml(decision?.suggestedNextAction || opp.suggestedNextAction || "")}</p>
     ${aiBlock}
     ${missingHtml}
-    <div class="muted" style="margin-top:6px;font-size:12px;">Methodology: ${escapeHtml(opp.scoringMethodology || "DETERMINISTIC_HEURISTIC_V1")} (heuristic score shown separately from Tribuo ML probability).</div>`;
+    <div class="muted" style="margin-top:6px;font-size:12px;">Methodology: ${escapeHtml(opp.scoringMethodology || "DETERMINISTIC_HEURISTIC_V1")} (rule-based priority, separate from model reliability).</div>`;
 }
 
 async function handleMdrSimulation(e) {
@@ -3283,7 +3351,7 @@ async function loadGrowthDesk() {
             <td>${escapeHtml(m.merchantCategory)}</td>
             <td>${escapeHtml(m.volumeBand)}</td>
             <td>${m.paytmSharePct != null ? `${Number(m.paytmSharePct).toFixed(1)}%` : "N/A"} (${Number(m.providerCoveragePct).toFixed(0)}% cov)</td>
-            <td>${escapeHtml(m.merchantSegment)} (${(Number(m.opportunityProbability || 0) * 100).toFixed(0)}%)</td>
+            <td>${escapeHtml(m.merchantSegment)}<div class="muted">${escapeHtml(friendlyReliabilityLabel(m.reliability))}</div></td>
             <td><strong>${escapeHtml(m.opportunityClass)}</strong><div class="muted" style="font-size:11.5px;">${escapeHtml(m.productFit)}</div>${!canApprove ? '<div class="muted">Review data before approval</div>' : ''}</td>
             <td><span class="badge badge-neutral">${escapeHtml(m.engagementStatus)}</span></td>
             <td>

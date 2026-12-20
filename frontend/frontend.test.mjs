@@ -653,3 +653,35 @@ test("Phase 6 UI renders payment mix flows, opportunity AI trace & benefits, rat
   assert.ok(i18n.I18N_DICT.kn.nav_growth_desk);
 });
 
+
+test("capture and hold keeps unknown failures separate and clears stale results", () => {
+  const { sandbox, elements } = makeDomHarness();
+  const empty = { count: 0, flowCounts: {}, bankTimeouts: 0, upiLimits: 0 };
+  const split = {
+    synthetic: true, thresholdInr: 2000, failedCount: 3, failedAmountInr: 9150,
+    capture: { ...empty, count: 2, amountInr: 6000, bankTimeouts: 2, flowCounts: {QR: 2} },
+    hold: empty, unclassified: { ...empty, count: 1, amountInr: 3150, flowCounts: {UNKNOWN: 1} }
+  };
+  sandbox.renderPaymentMixCard({captureHold: split, totalVolumeCount: 3});
+  const html = elements.get("captureHoldBody").innerHTML;
+  assert.match(html, /Synthetic data/);
+  assert.match(html, /6,000.00/);
+  assert.match(html, /Unknown provider/);
+  assert.doesNotMatch(html, /Hold · Paytm/);
+  assert.match(elements.get("captureHoldShare").textContent, /unavailable/);
+  sandbox.renderPaymentMixCard(null);
+  assert.equal(elements.get("captureHoldBody").innerHTML, "");
+  assert.ok(elements.get("captureHoldCard").classList.contains("hidden"));
+});
+
+test("holds prevent approval and nested reconciliation balances stay consistent", () => {
+  const { sandbox, elements } = makeDomHarness();
+  sandbox.renderActionReviewCard({status: "PENDING_APPROVAL", reliabilityStatus: "UNSUPPORTED_PROFILE"});
+  assert.ok(elements.get("copilotDecisionBar").classList.contains("hidden"));
+  const snapshot = { dashboard: {totalTransactions: 10, successfulTransactions: 8, successRate: 80, failedTransactions: 2},
+    reconciliation: {summary: {pendingSettlementCount: 2, pendingSettlementAmount: 7999}} };
+  sandbox.renderMerchantOverviewStrip({},snapshot,null);
+  assert.match(elements.get("copilotOverviewGrid").innerHTML, /2 pending/);
+  sandbox.renderBusinessAnswers({pendingSettlementAmount: 9000},{},snapshot);
+  assert.match(elements.get("copilotBusinessAnswersBody").innerHTML, /7,999.00 pending across 2/);
+});

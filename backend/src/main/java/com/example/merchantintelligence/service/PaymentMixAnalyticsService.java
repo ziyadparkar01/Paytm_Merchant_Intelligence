@@ -231,7 +231,8 @@ public class PaymentMixAnalyticsService {
         alerts,
         dataQualityNotes,
         "6.0.0",
-        LocalDateTime.now());
+        LocalDateTime.now(),
+        CaptureHoldAnalysis.summarize(collections));
   }
 
   private List<PaymentFlowStat> buildFlowStats(

@@ -60,7 +60,7 @@ public record SmartAnalyticsResponse(
 
   public record PaymentMixEconomics(
       double upiVolumeSharePct,
-      double paytmChannelSharePct,
+      Double paytmChannelSharePct,
       BigDecimal totalFeesPaid,
       BigDecimal estimatedMonthlyFeeSavingsIfShift
   ) {

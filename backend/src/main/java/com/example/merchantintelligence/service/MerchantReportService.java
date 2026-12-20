@@ -1,6 +1,7 @@
 package com.example.merchantintelligence.service;
 
 import com.example.merchantintelligence.dto.CopilotRecommendationResponse;
+import com.example.merchantintelligence.dto.PaymentMixPayload.FailureGroup;
 import com.example.merchantintelligence.dto.ImpactMeasurementPayload.ImpactMeasurementResponse;
 import com.example.merchantintelligence.dto.ImpactMeasurementPayload.ImpactMetricDelta;
 import com.example.merchantintelligence.ml.MerchantFeatureExtractor;
@@ -150,6 +151,8 @@ public class MerchantReportService {
 
     CopilotRecommendationResponse latestRec = recs.isEmpty() ? null : recs.get(0);
     ImpactMeasurementResponse latestImpact = current.measurement();
+    long unknownOutcomes = collections.stream().filter(tx -> "UNKNOWN".equalsIgnoreCase(tx.getStatus())).count();
+    boolean noOutcomes = unknownOutcomes > 0 && unknownOutcomes == collections.size();
     boolean stale = latestRec != null && !matchesLedger(latestRec, ledger, f);
     boolean supported = latestRec != null && !stale
         && ("VALID".equals(latestRec.reliabilityStatus()) || "LOW_CONFIDENCE".equals(latestRec.reliabilityStatus()));
@@ -171,17 +174,30 @@ public class MerchantReportService {
           : "UPLOADED WORKSPACE LEDGER - computed locally from consented merchant batch uploads.";
       pdf.calloutBox(originNote, isSynthetic ? BADGE_SYNTH_BG : BG_LIGHT, isSynthetic ? BADGE_SYNTH_FG : TEXT_DARK);
       pdf.paragraph("Sections A-C cover the main receipt ledger. Follow-up uploads are excluded and evaluated separately in section H.", TEXT_MUTED);
+      if (unknownOutcomes > 0) {
+        pdf.paragraph(unknownOutcomes + " receipts lack a payment outcome. Rates use reported statuses only. "
+            + "A statement entry does not confirm settlement.", TEXT_MUTED);
+      }
       pdf.keyValueTable(List.of(
           new String[] {"Workspace / Merchant", safeAscii(user.getMerchantName())},
           new String[] {"Reporting Period", formatWindow(weekly.periodStart(), weekly.periodEnd(), f.observedDays())},
           new String[] {"Transactions / Success Rate",
-              collections.isEmpty() ? "0 txns | rates unavailable" : weekly.acceptance().transactionCount() + " txns | "
+              collections.isEmpty() || noOutcomes ? collections.size() + " txns | rates unavailable" : weekly.acceptance().transactionCount() + " txns | "
                   + formatPct(weekly.acceptance().successRatePct()) + " success | "
                   + formatPct(weekly.acceptance().failureRatePct()) + " failure"},
-          new String[] {"Successful Digital Volume", formatInr(weekly.acceptance().successfulVolumeInr())},
+          new String[] {"Successful Digital Volume", noOutcomes ? "Unavailable" : formatInr(weekly.acceptance().successfulVolumeInr())},
           new String[] {"Primary Recommended Next Step",
               stale ? "Run analysis again after the ledger change." : weekly.recommendedNextAction() != null ? safeAscii(weekly.recommendedNextAction().title()) : "N/A"}
       ));
+
+      if (noOutcomes) {
+        pdf.sectionHeading("Statement limitations");
+        pdf.paragraph("Upload a payment export with explicit success and failure statuses before evaluating "
+            + "provider share, payment friction, settlement, forecasts or interventions.", TEXT_DARK);
+        pdf.finishWithPageNumbers();
+        doc.save(baos);
+        return baos.toByteArray();
+      }
 
       // B. Transaction Overview
       pdf.sectionHeading("B. Transaction Overview (PII-Free Aggregates)");
@@ -243,6 +259,7 @@ public class MerchantReportService {
       if (!mix.providerDistribution().isEmpty()) {
         List<String[]> provRows = new ArrayList<>();
         for (ProviderShareItem p : mix.providerDistribution()) {
+          if (p.txCount() == 0) continue;
           provRows.add(new String[] {safeAscii(p.provider()), String.valueOf(p.txCount()), formatInr(p.volumeInr()), formatPct(p.sharePct())});
         }
         pdf.alignedTable(
@@ -259,8 +276,28 @@ public class MerchantReportService {
         }
       }
 
+      if (!collections.isEmpty()) {
+        var split = CaptureHoldAnalysis.summarize(collections);
+        pdf.ensureSpace(split.unclassified().count() > 0 ? 116f : 96f);
+        pdf.sectionHeading("Capture & Hold | Failed payments above " + formatInr(split.thresholdInr()));
+        if (split.failedCount() == 0) {
+          pdf.paragraph("No failures above the threshold were recorded in the main receipt ledger.", TEXT_MUTED);
+        } else {
+          List<String[]> rows = new ArrayList<>();
+          if (split.capture().count() > 0) rows.add(failureRow("Capture / other providers", split.capture()));
+          if (split.hold().count() > 0) rows.add(failureRow("Hold / Paytm", split.hold()));
+          if (split.unclassified().count() > 0) rows.add(failureRow("Provider unknown", split.unclassified()));
+          pdf.alignedTable(
+              new String[] {"Review area", "Failed attempts", "Attempted value", "Bank timeouts", "UPI limits"},
+              new float[] {147f, 88f, 108f, 90f, 82f}, new int[] {0, 1, 1, 1, 1}, rows);
+          pdf.paragraph(split.failedCount() + " failed attempts across all methods, totalling "
+              + formatInr(split.failedAmountInr()) + ". These amounts do not establish lost sales or recoverable revenue.", TEXT_MUTED);
+        }
+      }
+
       // Payment-Flow Intelligence (independent from Method and Provider)
-      pdf.sectionHeading("Payment-Flow Intelligence (QR / POS / Link / PG)");
+      pdf.ensureSpace(85f);
+      pdf.sectionHeading("Payment flows across all receipt amounts");
       Map<String, long[]> flowCounts = new java.util.LinkedHashMap<>();
       for (Transaction t : collections) {
         String fl = t.getPaymentFlow();
@@ -284,6 +321,7 @@ public class MerchantReportService {
       }
 
       // D. Merchant Segmentation & Analytics
+      pdf.ensureSpace(140f);
       pdf.sectionHeading("D. Merchant Segmentation & Analytics");
       if (stale) {
         pdf.paragraph("The main ledger changed since the last analysis. Run analysis again for current model estimates.", TEXT_MUTED);
@@ -297,11 +335,11 @@ public class MerchantReportService {
             List.of(
                 new String[] {"Tribuo ML Segment", safeAscii(orNa(latestRec.mlSegment())), "K-Means standardized cohort"},
                 new String[] {"Behavioral Anomaly",
-                    (latestRec.anomalyDetected() ? "DETECTED" : "NONE")
+                    !supported ? "Withheld" : (latestRec.anomalyDetected() ? "DETECTED" : "No flag")
                         + String.format(Locale.ROOT, " (score %.3f)", latestRec.anomalyScore()),
                     "One-Class SVM distance"},
                 new String[] {"Opportunity Classification",
-                    safeAscii(orNa(latestRec.opportunityType())),
+                    supported ? safeAscii(orNa(latestRec.opportunityType())) : "Withheld",
                     "Model class, not calibrated certainty"},
                 new String[] {"30-Day Volume Forecast",
                     supported ? formatInr(latestRec.projected30dVolumeInr()) : "Withheld",
@@ -399,11 +437,14 @@ public class MerchantReportService {
             recRows);
       }
 
+      // Weekly Intelligence Digest
+      pdf.bullet("Approved or completed actions in this workspace: " + weekly.approvedOrCompletedCount());
+
       // H. Before / After Impact
-      pdf.ensureSpace(165f);
+      pdf.ensureSpace(latestImpact == null ? 165f : 440f);
       pdf.sectionHeading("H. Before / After Impact");
       pdf.calloutBox(
-          "NON-CAUSAL DISCLAIMER: Before/after comparisons report observed ledger differences between uploaded batches only. They do NOT prove causal impact or guarantee future revenue.",
+          "Observed differences between ledgers cannot prove the action caused a change or guarantee future revenue.",
           BADGE_INFO_BG, BADGE_INFO_FG);
       if (latestRec != null) {
         pdf.paragraph("Current recommendation #" + latestRec.id() + " | " + safeAscii(latestRec.status()), TEXT_MUTED);
@@ -463,9 +504,6 @@ public class MerchantReportService {
         }
       }
 
-      // Weekly Intelligence Digest
-      pdf.bullet("Approved or completed actions in this workspace: " + weekly.approvedOrCompletedCount());
-
       // I. Suggested Next Steps
       pdf.sectionHeading("I. Suggested Next Steps");
       if (!stale && weekly.recommendedNextAction() != null) {
@@ -501,13 +539,13 @@ public class MerchantReportService {
                   formatPct(mix.providerAttributionCoveragePct()) + " classified; " + formatPct(mix.unknownProviderSharePct()) + " UNKNOWN"},
               new String[] {"Synthetic / Prototype Label",
                   isSynthetic
-                      ? "SYNTHETIC_DEMONSTRATION_DATA (trained & demonstrated on synthetic merchant cohorts)"
+                      ? "Synthetic demo ledger and synthetic model training data"
                       : "UPLOADED_WORKSPACE_LEDGER (ML trained on synthetic cohorts; zero live Paytm MID calls)"},
               new String[] {"Settlement and ticket amounts",
-                  "Pending payouts exclude fees and discrepancies. Impact ticket averages include all attempts."}
+                  "Pending subtracts recorded fees. Ticket averages include all attempts."}
           ));
 
-      pdf.calloutBox("Review model reliability before acting. Forecasts and fee scenarios are estimates. Only a merchant can approve an action.", BG_LIGHT, NAVY);
+      pdf.calloutBox("Forecasts and fees are estimates. Only the merchant can approve an action.", BG_LIGHT, NAVY);
 
       pdf.finishWithPageNumbers();
       doc.save(baos);
@@ -515,6 +553,11 @@ public class MerchantReportService {
     } catch (IOException ex) {
       throw new IllegalStateException("Failed to render PDF report.", ex);
     }
+  }
+
+  private String[] failureRow(String label, FailureGroup group) {
+    return new String[] {label, String.valueOf(group.count()), formatInr(group.amountInr()),
+        String.valueOf(group.bankTimeouts()), String.valueOf(group.upiLimits())};
   }
 
   private static boolean matchesLedger(CopilotRecommendationResponse rec, CopilotService.LedgerMetrics ledger,

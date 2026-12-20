@@ -141,6 +141,9 @@ public class AssistantService {
     }
 
     String summaryText = buildExecutiveDigest(snapshot);
+    if (snapshot.allTransactions().stream().anyMatch(t -> "UNKNOWN".equalsIgnoreCase(t.getStatus()))) {
+      summaryText += " Some outcomes are unknown. Statement cash flows do not confirm payment success or settlement.";
+    }
     AssistantTable summaryTable = snapshot.cashFlow().hasSplitDirections()
         ? buildMonthlyTable(snapshot)
         : buildTopCounterpartiesTable("Top Counterparties", snapshot.topPaid());
@@ -1238,7 +1241,7 @@ public class AssistantService {
 
   private String answerForMonth(Month month, VerifiedSnapshot s, QueryFilters filters) {
     List<Transaction> matches = filterTransactions(s.allTransactions(), filters).stream()
-        .filter(t -> STATUS_SUCCESS.equalsIgnoreCase(t.getStatus()))
+        .filter(this::isReportedTransfer)
         .toList();
     if (matches.isEmpty()) {
       return String.format("No matching transactions found for %s.", month.name());
@@ -1293,7 +1296,7 @@ public class AssistantService {
     long sentCount = 0;
     long receivedCount = 0;
     for (Transaction t : rows) {
-      if (!STATUS_SUCCESS.equalsIgnoreCase(t.getStatus())) {
+      if (!isReportedTransfer(t)) {
         continue;
       }
       if (isSentChannel(t)) {
@@ -1396,7 +1399,7 @@ public class AssistantService {
 
   private List<CategoryStat> buildCategoryBreakdown(List<Transaction> all) {
     List<Transaction> outgoing = all.stream()
-        .filter(t -> STATUS_SUCCESS.equalsIgnoreCase(t.getStatus()))
+        .filter(this::isReportedTransfer)
         .filter(t -> !isReceivedChannel(t))
         .toList();
 
@@ -1524,7 +1527,7 @@ public class AssistantService {
 
   private CashFlowSummary buildCashFlowSummary(List<Transaction> all) {
     List<Transaction> successful = all.stream()
-        .filter(t -> STATUS_SUCCESS.equalsIgnoreCase(t.getStatus()))
+        .filter(this::isReportedTransfer)
         .toList();
     if (successful.isEmpty()) {
       return new CashFlowSummary(false, BigDecimal.ZERO, 0, BigDecimal.ZERO, 0, BigDecimal.ZERO, null, "N/A", "N/A");
@@ -1570,7 +1573,7 @@ public class AssistantService {
 
   private List<CounterpartyStat> rankCounterparties(List<Transaction> all, boolean receivedOnly, int limit) {
     Map<String, List<Transaction>> grouped = all.stream()
-        .filter(t -> STATUS_SUCCESS.equalsIgnoreCase(t.getStatus()))
+        .filter(this::isReportedTransfer)
         .filter(t -> receivedOnly ? isReceivedChannel(t) : !isReceivedChannel(t))
         .collect(Collectors.groupingBy(
             t -> t.getCustomerLabel() == null ? "Unknown" : t.getCustomerLabel().trim()));
@@ -1588,7 +1591,7 @@ public class AssistantService {
 
   private List<CounterpartyStat> rankFrequentCounterparties(List<Transaction> all, int limit) {
     Map<String, List<Transaction>> grouped = all.stream()
-        .filter(t -> STATUS_SUCCESS.equalsIgnoreCase(t.getStatus()))
+        .filter(this::isReportedTransfer)
         .collect(Collectors.groupingBy(
             t -> t.getCustomerLabel() == null ? "Unknown" : t.getCustomerLabel().trim()));
 
@@ -1606,7 +1609,7 @@ public class AssistantService {
 
   private Map<YearMonth, MonthlyTotals> buildMonthlyBreakdown(List<Transaction> all) {
     Map<YearMonth, List<Transaction>> byMonth = all.stream()
-        .filter(t -> STATUS_SUCCESS.equalsIgnoreCase(t.getStatus()))
+        .filter(this::isReportedTransfer)
         .collect(Collectors.groupingBy(
             t -> YearMonth.from(t.getTransactionTime()),
             TreeMap::new,
@@ -1634,6 +1637,12 @@ public class AssistantService {
       result.put(entry.getKey(), new MonthlyTotals(total, entry.getValue().size(), sent, sentC, rec, recC));
     }
     return result;
+  }
+
+  // A statement can describe a transfer without confirming gateway or settlement status.
+  private boolean isReportedTransfer(Transaction t) {
+    return STATUS_SUCCESS.equalsIgnoreCase(t.getStatus()) ||
+        ("UNKNOWN".equalsIgnoreCase(t.getStatus()) && (isSentChannel(t) || isReceivedChannel(t)));
   }
 
   private boolean isSentChannel(Transaction t) {

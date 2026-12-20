@@ -8,6 +8,7 @@ import com.example.merchantintelligence.model.Transaction;
 import com.example.merchantintelligence.repository.TransactionRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
@@ -45,7 +46,7 @@ public class ReconciliationService {
     long count = 0;
     BigDecimal amount = BigDecimal.ZERO;
     for (Transaction tx : ledger) {
-      if (tx.awaitingSettlement()) {
+      if (tx.awaitingSettlement() && !PaymentMixAnalyticsService.isConsumerOutgoing(tx)) {
         count++;
         amount = amount.add(tx.pendingNetAmount());
       }
@@ -53,12 +54,27 @@ public class ReconciliationService {
     return new PendingSettlement(count, amount);
   }
 
+  // The ML feature includes pending ages and a fallback. Neither is a measured payout delay.
+  static Double observedDelayHours(List<Transaction> ledger) {
+    var average = ledger.stream()
+        .filter(t -> STATUS_SUCCESS.equalsIgnoreCase(t.getStatus()))
+        .filter(t -> !PaymentMixAnalyticsService.isConsumerOutgoing(t))
+        .filter(t -> !t.awaitingSettlement() && !SETTLEMENT_UNMATCHED.equalsIgnoreCase(t.getSettlementStatus()))
+        .filter(t -> t.getTransactionTime() != null && t.getSettledAt() != null
+            && !t.getSettledAt().isBefore(t.getTransactionTime()))
+        .mapToDouble(t -> Duration.between(t.getTransactionTime(), t.getSettledAt()).toSeconds() / 3600.0)
+        .average();
+    return average.isPresent() ? average.getAsDouble() : null;
+  }
+
   public ReconciliationResponse getReconciliationReport(String merchantId) {
     String mid = (merchantId == null || merchantId.isBlank())
         ? Transaction.DEFAULT_DEMO_MERCHANT_ID
         : merchantId.trim();
     List<Transaction> successful =
-        repo.findByMerchantIdAndStatusIgnoreCaseOrderByTransactionTimeDesc(mid, STATUS_SUCCESS);
+        repo.findByMerchantIdAndStatusIgnoreCaseOrderByTransactionTimeDesc(mid, STATUS_SUCCESS).stream()
+            .filter(t -> !PaymentMixAnalyticsService.isConsumerOutgoing(t))
+            .toList();
 
     long settledCount = countBySettlement(successful, SETTLEMENT_SETTLED);
     var pending = pendingSettlement(successful);
@@ -77,9 +93,11 @@ public class ReconciliationService {
 
     BigDecimal discrepancyGap = successful.stream()
         .filter(t -> SETTLEMENT_DISCREPANCY.equalsIgnoreCase(t.getSettlementStatus()))
-        .map(t -> expectedNetFor(t).subtract(safe(t.getSettledAmount())))
+        .filter(t -> t.getSettledAmount() != null && t.getFeeAmount() != null)
+        .map(t -> expectedNetFor(t).subtract(t.getSettledAmount()))
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 
+    // The API displays settledCount out of totalSuccessfulCount, including unreported payouts.
     double reconciledRate = successful.isEmpty()
         ? 0.0
         : Math.round(settledCount * 1000.0 / successful.size()) / 10.0;
@@ -146,8 +164,9 @@ public class ReconciliationService {
           BigDecimal gross = safe(t.getAmount());
           BigDecimal fee = safe(t.getFeeAmount());
           BigDecimal expectedNet = gross.subtract(fee).setScale(2, RoundingMode.HALF_UP);
-          BigDecimal actual = safe(t.getSettledAmount());
-          BigDecimal variance = expectedNet.subtract(actual).setScale(2, RoundingMode.HALF_UP);
+          BigDecimal actual = t.getSettledAmount();
+          BigDecimal variance = actual == null || t.getFeeAmount() == null
+              ? null : expectedNet.subtract(actual).setScale(2, RoundingMode.HALF_UP);
 
           return new ReconciliationException(
               t.getReferenceId(),
@@ -156,7 +175,7 @@ public class ReconciliationService {
               t.getSettlementStatus(),
               t.getSettlementBatchId(),
               gross,
-              fee,
+              t.getFeeAmount(),
               expectedNet,
               actual,
               variance,

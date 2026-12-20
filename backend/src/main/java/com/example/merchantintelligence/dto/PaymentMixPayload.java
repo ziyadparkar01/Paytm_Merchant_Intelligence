@@ -66,6 +66,15 @@ public final class PaymentMixPayload {
   ) {
   }
 
+  public record FailureGroup(
+      long count, BigDecimal amountInr, long bankTimeouts, long upiLimits,
+      Map<String, Long> flowCounts) {}
+
+  /** Recorded failed receipts above the threshold, never a revenue projection. */
+  public record CaptureHold(
+      BigDecimal thresholdInr, FailureGroup capture, FailureGroup hold, FailureGroup unclassified,
+      long failedCount, BigDecimal failedAmountInr, boolean synthetic) {}
+
   public record PaymentMixReport(
       String merchantId,
       long totalVolumeCount,
@@ -90,7 +99,8 @@ public final class PaymentMixPayload {
       List<PaymentMixAlert> alerts,
       List<String> dataQualityNotes,
       String calculationVersion,
-      LocalDateTime analyzedAt
+      LocalDateTime analyzedAt,
+      CaptureHold captureHold
   ) {
     public PaymentMixReport(
         String merchantId,
@@ -120,7 +130,7 @@ public final class PaymentMixPayload {
           providerValueCoveragePct, providerCountCoveragePct, paytmPaymentSharePct,
           paytmShareExplanation, paytmCountSharePct, otherProviderSharePct, unknownProviderSharePct,
           paymentMethods, providers, List.of(), List.of(), alerts, dataQualityNotes,
-          calculationVersion, analyzedAt);
+          calculationVersion, analyzedAt, null);
     }
   }
 
