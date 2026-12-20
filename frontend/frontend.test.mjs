@@ -700,6 +700,13 @@ test("hold signal surfaces observed Paytm share trend with disclosure", () => {
   assert.match(html, /Not a forecast/);
 });
 
+test("model transparency shows the naive forecast baseline alongside the ML forecast", () => {
+  assert.match(appJs, /Forecast vs Naive Baseline/);
+  assert.match(appJs, /ML MAE \$\{fmtInrOrNa\(bench\?\.model\?\.maeInr\)\}/);
+  assert.match(appJs, /Prior more accurate on \$\{Number\(bench\.priorCloserCount\)\} vs/);
+  assert.match(appJs, /bench\?\.note \? `<p class="muted"/);
+});
+
 test("holds prevent approval and nested reconciliation balances stay consistent", () => {
   const { sandbox, elements } = makeDomHarness();
   sandbox.renderActionReviewCard({status: "PENDING_APPROVAL", reliabilityStatus: "UNSUPPORTED_PROFILE"});

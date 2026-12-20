@@ -43,6 +43,7 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
@@ -176,7 +177,18 @@ public class CopilotService {
     info.put("modelPath", mlModelRegistry.getModelPath());
     info.put("error", mlModelRegistry.getLastError());
     mlModelRegistry.getManifest().ifPresent(m -> info.put("manifest", m));
+    info.put("forecastBenchmark", loadForecastBenchmark());
     return info;
+  }
+
+  /** Verified offline replay of the trainer's synthetic holdout (see ForecastBaselineBenchmark). */
+  private static Map<String, Object> loadForecastBenchmark() {
+    try (var in = new ClassPathResource("ml/forecast-baseline-benchmark.json").getInputStream()) {
+      return new ObjectMapper().readValue(in, new TypeReference<Map<String, Object>>() {});
+    } catch (Exception ex) {
+      return Map.of("unavailable", true,
+          "note", "Forecast baseline benchmark could not be loaded.");
+    }
   }
 
   public List<CopilotRecommendationResponse> listRecommendations(String ownerSub) {

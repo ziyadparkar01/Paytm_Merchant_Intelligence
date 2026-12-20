@@ -1,0 +1,23 @@
+{
+  "modelVersion": "2.1.0",
+  "splitSeed": 20260417,
+  "trainSamples": 384,
+  "calibrationSamples": 128,
+  "testSamples": 128,
+  "basis": "Merchant-level synthetic holdout. Target is successful volume over the next 30 days. The baseline repeats the last observed 30-day volume and is not a trained model.",
+  "model": {
+    "maeInr": 16377.30,
+    "rmseInr": 25313.81,
+    "mapePct": 23.19
+  },
+  "priorVolume": {
+    "maeInr": 13347.07,
+    "rmseInr": 18673.99,
+    "mapePct": 21.12
+  },
+  "modelCloserCount": 52,
+  "priorCloserCount": 76,
+  "tiedCount": 0,
+  "note": "On this synthetic holdout the simple prior was more accurate than the trained trend model. The ML forecast is therefore supplementary and is never presented as superior to a repeat-last-month baseline.",
+  "disclaimer": "Synthetic evaluation only. No real-world Paytm performance or revenue claim is inferred from these figures."
+}

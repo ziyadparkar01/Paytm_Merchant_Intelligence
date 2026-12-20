@@ -176,7 +176,11 @@ class CopilotEndToEndIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.ready").value(true))
         .andExpect(jsonPath("$.manifest.datasetOrigin").value("SYNTHETIC_CHRONO_LEDGER_V2"))
-        .andExpect(jsonPath("$.manifest.testSampleCount").value(128));
+        .andExpect(jsonPath("$.manifest.testSampleCount").value(128))
+        .andExpect(jsonPath("$.forecastBenchmark.model.maeInr").value(16377.30))
+        .andExpect(jsonPath("$.forecastBenchmark.priorVolume.maeInr").value(13347.07))
+        .andExpect(jsonPath("$.forecastBenchmark.priorCloserCount").value(76))
+        .andExpect(jsonPath("$.forecastBenchmark.modelCloserCount").value(52));
 
     // 8. Approve -> upload post-approval batch -> Simulated Activation measures actual impact cleanly
     mockMvc.perform(post("/api/copilot/recommendations/" + recId + "/approve").header("Authorization", demoAuth))

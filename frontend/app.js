@@ -997,6 +997,7 @@ function renderTransparencyPanel(modelInfo, latestRec) {
 
   const ev = manifest.evaluation || {};
   const cfg = manifest.trainingConfig || {};
+  const bench = modelInfo.forecastBenchmark || null;
   const topDriverHtml = latestRec?.topFeatures && Object.keys(latestRec.topFeatures).length
     ? Object.entries(latestRec.topFeatures)
         .map(([k, v]) => `<span class="badge badge-neutral" style="margin-right:6px;">${escapeHtml(k)}: z=${v >= 0 ? "+" : ""}${v}</span>`)
@@ -1021,6 +1022,13 @@ function renderTransparencyPanel(modelInfo, latestRec) {
         <small>Sil ${ev.kmeansSilhouette} &middot; ARI ${ev.kmeansSeedStabilityAri || "—"} &middot; Cov ${(Number(ev.trendInterval80Coverage || 0) * 100).toFixed(1)}%</small>
       </div>
       <div class="copilot-kpi">
+        <small>Forecast vs Naive Baseline</small>
+        <strong style="font-size:13px;">ML MAE ${fmtInrOrNa(bench?.model?.maeInr)} &middot; Prior MAE ${fmtInrOrNa(bench?.priorVolume?.maeInr)}</strong>
+        <small>${bench?.priorCloserCount != null && bench?.modelCloserCount != null
+          ? `Prior more accurate on ${Number(bench.priorCloserCount)} vs ${Number(bench.modelCloserCount)} held-out merchants`
+          : "Baseline comparison unavailable"}</small>
+      </div>
+      <div class="copilot-kpi">
         <small>Workspace ML Telemetry</small>
         <strong style="font-size:14px;">${latestRec ? escapeHtml(latestRec.mlSegment || "CLASSIFIED") : "Not run yet"}</strong>
         <small>${latestRec ? `${escapeHtml(reportReliability(latestRec))}${isMissingNumber(latestRec.anomalyScore) || ["UNSUPPORTED_PROFILE", "INSUFFICIENT_DATA"].includes(latestRec.reliabilityStatus || latestRec.dataQuality?.modelReliability) ? "" : " · SVM " + Number(latestRec.anomalyScore).toFixed(3)}` : "Awaiting run"}</small>
@@ -1031,6 +1039,7 @@ function renderTransparencyPanel(modelInfo, latestRec) {
       ${topDriverHtml}
     </div>
     <small class="muted">${escapeHtml(manifest.evaluationDisclaimer || "")}</small>
+    ${bench?.note ? `<p class="muted" style="margin:8px 0 0;">${escapeHtml(bench.note)}</p>` : ""}
   `;
 }
 
