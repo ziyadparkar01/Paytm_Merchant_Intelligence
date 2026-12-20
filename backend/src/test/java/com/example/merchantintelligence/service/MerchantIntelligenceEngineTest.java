@@ -232,6 +232,23 @@ class MerchantIntelligenceEngineTest {
   }
 
   @Test
+  void benefitSummaryDisclosesConservativeBaseAndOptimisticScenarios() {
+    String benefit = run(
+        features(30, 25, 500000, 300000, 0.8, 0.2, 0.10, 10, 4, 0.4, 0, 12),
+        prediction("HIGH_TICKET_RETENTION"), true, BigDecimal.valueOf(200000), 10, 4,
+        BigDecimal.valueOf(100000), false).selected().benefitSummary();
+    assertThat(benefit).contains(
+        "conservative ₹25000.00", "base ₹50000.00", "optimistic ₹65000.00",
+        "none of these is a forecast");
+    assertThat(MerchantIntelligenceEngine.benefitAssumption(MerchantIntelligenceEngine.CAT_HIGH_TICKET))
+        .contains("25% conservative", "50% base", "65%", "Hypothetical");
+    assertThat(MerchantIntelligenceEngine.benefitAssumption(MerchantIntelligenceEngine.CAT_SETTLEMENT))
+        .contains("50% conservative", "70% base", "85% optimistic");
+    assertThat(MerchantIntelligenceEngine.benefitAssumption(MerchantIntelligenceEngine.CAT_UPI_GROWTH))
+        .contains("6% conservative", "10% base", "12% optimistic");
+  }
+
+  @Test
   void noFabricatedBenchmarksGuaranteesOrUnsupportedCashClaims() {
     MerchantIntelligenceEngine.IntelligenceBundle bundle = run(
         features(30, 25, 500000, 300000, 0.8, 0.2, 0.10, 10, 4, 0.4, 0, 12),

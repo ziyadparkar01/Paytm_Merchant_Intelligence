@@ -373,7 +373,8 @@ public class MerchantReportService {
                     supported
                         ? formatInr(latestRec.projectedRetainedMonthlyInr()) : "Withheld",
                     supported
-                        ? "Illustrative assumption only" : "Requires a supported analysis"}
+                        ? "Optimistic case; conservative and base scenarios disclosed below"
+                        : "Requires a supported analysis"}
             ));
         if (supported) {
           pdf.paragraph("Action for review: " + safeAscii(orNa(latestRec.actionTitle()))

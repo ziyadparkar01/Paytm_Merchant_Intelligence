@@ -809,26 +809,51 @@ public class MerchantIntelligenceEngine {
   static String benefitAssumption(String category) {
     if (category == null) return "No recovery assumption available.";
     return switch (category) {
-      case CAT_HIGH_TICKET -> "Scenario assumes 65% of failed UPI value above ₹2,000 in the last 30 ledger days. "
+      case CAT_HIGH_TICKET -> "Scenario assumes 65% of failed UPI value above ₹2,000 in the last 30 ledger days "
+          + "as an optimistic case; 25% conservative and 50% base cases are also shown. "
           + "Hypothetical only. Actual recovery is unknown and cannot be attributed to a product.";
-      case CAT_SETTLEMENT -> "Hypothetical liquidity scenario using 85% of pending settlements. No added revenue assumed.";
-      case CAT_UPI_GROWTH -> "Hypothetical payment mix shift using 12% of observed non-UPI volume. No savings assumed.";
+      case CAT_SETTLEMENT -> "Hypothetical liquidity scenario: 50% conservative, 70% base and 85% optimistic "
+          + "of pending settlements. No added revenue assumed.";
+      case CAT_UPI_GROWTH -> "Hypothetical payment mix shift: 6% conservative, 10% base and 12% optimistic "
+          + "of observed non-UPI volume. No savings assumed.";
       default -> "No additional revenue is assumed.";
     };
   }
 
   private String scenarioBenefit(String category, MerchantFeatures f, BigDecimal atRiskVolume) {
-    return benefitAssumption(category) + " Illustrative amount ₹" + scenarioAmount(category, f, atRiskVolume) + ".";
+    ScenarioRange range = scenarioRange(category, f, atRiskVolume);
+    return benefitAssumption(category)
+        + " Illustrative scenarios: conservative ₹" + range.conservative()
+        + ", base ₹" + range.base() + ", optimistic ₹" + range.optimistic()
+        + ". The reported amount uses the optimistic assumption; none of these is a forecast.";
   }
 
+  /** Backward-compatible reported amount: the optimistic scenario, not a point forecast. */
   private BigDecimal scenarioAmount(String category, MerchantFeatures f, BigDecimal atRiskVolume) {
-    BigDecimal amount = switch (category) {
-      case CAT_HIGH_TICKET -> atRiskVolume.multiply(new BigDecimal("0.65"));
-      case CAT_SETTLEMENT -> BigDecimal.valueOf(f.pendingSettlementInr()).multiply(new BigDecimal("0.85"));
-      case CAT_UPI_GROWTH -> BigDecimal.valueOf(f.nonUpiVolumeInr()).multiply(new BigDecimal("0.12"));
+    return scenarioRange(category, f, atRiskVolume).optimistic();
+  }
+
+  private record ScenarioRange(BigDecimal conservative, BigDecimal base, BigDecimal optimistic) {}
+
+  private ScenarioRange scenarioRange(String category, MerchantFeatures f, BigDecimal atRiskVolume) {
+    BigDecimal principal = switch (category) {
+      case CAT_HIGH_TICKET -> atRiskVolume == null ? BigDecimal.ZERO : atRiskVolume;
+      case CAT_SETTLEMENT -> BigDecimal.valueOf(f.pendingSettlementInr());
+      case CAT_UPI_GROWTH -> BigDecimal.valueOf(f.nonUpiVolumeInr());
       default -> BigDecimal.ZERO;
     };
-    return amount.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+    double[] rates = switch (category) {
+      case CAT_HIGH_TICKET -> new double[] {0.25, 0.50, 0.65};
+      case CAT_SETTLEMENT -> new double[] {0.50, 0.70, 0.85};
+      case CAT_UPI_GROWTH -> new double[] {0.06, 0.10, 0.12};
+      default -> new double[] {0, 0, 0};
+    };
+    BigDecimal[] amounts = new BigDecimal[rates.length];
+    for (int i = 0; i < rates.length; i++) {
+      amounts[i] = principal.multiply(BigDecimal.valueOf(rates[i]))
+          .max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+    }
+    return new ScenarioRange(amounts[0], amounts[1], amounts[2]);
   }
 
   private double round1(double v) {
