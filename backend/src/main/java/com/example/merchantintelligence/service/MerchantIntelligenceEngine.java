@@ -386,7 +386,7 @@ public class MerchantIntelligenceEngine {
     boolean htEligible = !blockedByInsufficient && !blockedByOod && htVolumeOrFriction && htTrigger;
     String htEligibilityText = htEligible
         ? String.format(Locale.ROOT,
-            "Review based on %d >₹2,000 attempts (%.1f%% failure rate, monthly UPI ₹%.0f). Product eligibility is unverified.",
+            "Review based on %d all-method >₹2,000 attempts (%.1f%% failure rate, monthly UPI ₹%.0f). Product eligibility is unverified.",
             Math.round(f.highTicketOver2kCount()), f.highTicketFailureRate() * 100.0, monthlyUpiVolume.doubleValue())
         : (blockedByInsufficient || blockedByOod
             ? String.format(Locale.ROOT,
@@ -496,7 +496,7 @@ public class MerchantIntelligenceEngine {
         htEligible,
         htEligibilityText + eligibilityDisclosure,
         failures.evidence() + String.format(Locale.ROOT,
-            " Across the ledger, %.1f%% of attempts above ₹2,000 failed vs %.1f%% on smaller orders.",
+            " Across the full all-method ledger, %.1f%% of attempts above ₹2,000 failed vs %.1f%% on smaller orders.",
             f.highTicketFailureRate() * 100.0, f.lowTicketFailureRate() * 100.0),
         htEligible ? scenarioBenefit(CAT_HIGH_TICKET, f, atRiskVolume)
             : "Not recommended for current ledger metrics.",
@@ -821,6 +821,11 @@ public class MerchantIntelligenceEngine {
   }
 
   private String scenarioBenefit(String category, MerchantFeatures f, BigDecimal atRiskVolume) {
+    if (CAT_HIGH_TICKET.equals(category)
+        && (atRiskVolume == null || atRiskVolume.compareTo(BigDecimal.ZERO) <= 0)
+        && f != null && f.highTicketFailedCount() > 0) {
+      return "No failed >₹2,000 UPI attempts recorded; ₹0.00 UPI recovery scenario.";
+    }
     ScenarioRange range = scenarioRange(category, f, atRiskVolume);
     return benefitAssumption(category)
         + " Illustrative scenarios: conservative ₹" + range.conservative()

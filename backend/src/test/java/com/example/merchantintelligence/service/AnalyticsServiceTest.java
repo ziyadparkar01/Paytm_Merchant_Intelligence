@@ -73,4 +73,44 @@ class AnalyticsServiceTest {
     assertThat(smart.recommendations()).isNotEmpty();
     assertThat(smart.businessSummary()).contains("5000");
   }
+
+  @Test
+  void anchorsHistoricalLedgerToLatestTransactionDateWhenRecentWindowIsEmpty() {
+    LocalDate latestDate = LocalDate.now().minusDays(90);
+    LocalDateTime latestTx = latestDate.atTime(14, 30);
+    LocalDateTime priorWeekTx = latestDate.minusDays(8).atTime(11, 15);
+
+    List<Transaction> records = List.of(
+        new Transaction(
+            "HIST-1", "Aarav Traders", "UPI", "PAYTM_UPI_QR",
+            new BigDecimal("2500.00"), BigDecimal.ZERO, new BigDecimal("2500.00"),
+            "SUCCESS", null, "SETTLED", "SET-10", latestTx, latestTx.plusDays(1)
+        ),
+        new Transaction(
+            "HIST-2", "Neha Boutique", "CARD", "CREDIT_CARD",
+            new BigDecimal("1500.00"), new BigDecimal("27.00"), new BigDecimal("1473.00"),
+            "SUCCESS", null, "SETTLED", "SET-11", latestTx.minusDays(2), latestTx.minusDays(1)
+        ),
+        new Transaction(
+            "HIST-3", "Priya Mart", "UPI", "PAYTM_UPI_QR",
+            new BigDecimal("1000.00"), BigDecimal.ZERO, new BigDecimal("1000.00"),
+            "SUCCESS", null, "SETTLED", "SET-09", priorWeekTx, priorWeekTx.plusDays(1)
+        )
+    );
+
+    when(repository.findByMerchantIdOrderByTransactionTimeDesc(Transaction.DEFAULT_DEMO_MERCHANT_ID))
+        .thenReturn(records);
+
+    SmartAnalyticsResponse smart = analyticsService.getSmartAnalytics();
+
+    assertThat(smart.weeklyComparison().label()).isEqualTo("Last 7 Days vs Previous 7 Days");
+    assertThat(smart.weeklyComparison().currentVolume()).isEqualByComparingTo("4000.00");
+    assertThat(smart.weeklyComparison().previousVolume()).isEqualByComparingTo("1000.00");
+    assertThat(smart.weeklyComparison().volumeChangePct()).isEqualTo(300.0);
+
+    assertThat(smart.monthlyComparison().label()).isEqualTo("Last 30 Days vs Previous 30 Days");
+    assertThat(smart.monthlyComparison().currentVolume()).isEqualByComparingTo("5000.00");
+
+    assertThat(smart.businessSummary()).contains("(anchored to latest ledger date " + latestDate + ")");
+  }
 }

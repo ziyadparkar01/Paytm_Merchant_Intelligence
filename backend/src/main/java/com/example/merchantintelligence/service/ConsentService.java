@@ -2,8 +2,10 @@ package com.example.merchantintelligence.service;
 
 import com.example.merchantintelligence.dto.ConsentRequest;
 import com.example.merchantintelligence.dto.ConsentStatusResponse;
+import com.example.merchantintelligence.model.CopilotRecommendation;
 import com.example.merchantintelligence.model.MerchantConsent;
 import com.example.merchantintelligence.model.MerchantUser;
+import com.example.merchantintelligence.model.Transaction;
 import com.example.merchantintelligence.repository.CopilotRecommendationRepository;
 import com.example.merchantintelligence.repository.MerchantConsentRepository;
 import com.example.merchantintelligence.repository.LifecycleAuditRepository;
@@ -15,7 +17,10 @@ import com.example.merchantintelligence.repository.RecommendationImpactMeasureme
 import com.example.merchantintelligence.repository.RecommendationInterventionRepository;
 import com.example.merchantintelligence.repository.TransactionRepository;
 import java.time.LocalDateTime;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -156,17 +161,14 @@ public class ConsentService {
 
     long deletedTxns = 0;
     long deletedRecs = 0;
-    MerchantUser user = userRepo.findByGoogleSub(ownerSub).orElse(null);
-    if (user != null) {
-      String mid = user.getActiveMerchantId();
-      if (mid != null && !mid.isBlank()) {
-        if (impactRepo != null) impactRepo.deleteByMerchantId(mid);
-        if (postBatchRepo != null) postBatchRepo.deleteByMerchantId(mid);
-        if (interventionRepo != null) interventionRepo.deleteByMerchantId(mid);
-        if (baselineRepo != null) baselineRepo.deleteByMerchantId(mid);
-        deletedTxns = txRepo.deleteByMerchantId(mid);
-        deletedRecs = recRepo.deleteByMerchantId(mid);
-      }
+    Set<String> merchantIds = collectOwnedMerchantIds(ownerSub);
+    for (String mid : merchantIds) {
+      if (impactRepo != null) impactRepo.deleteByMerchantId(mid);
+      if (postBatchRepo != null) postBatchRepo.deleteByMerchantId(mid);
+      if (interventionRepo != null) interventionRepo.deleteByMerchantId(mid);
+      if (baselineRepo != null) baselineRepo.deleteByMerchantId(mid);
+      deletedTxns += txRepo.deleteByMerchantId(mid);
+      deletedRecs += recRepo.deleteByMerchantId(mid);
     }
 
     // DPDP erasure must also remove the new append-only evidence and audit projections.
@@ -183,6 +185,40 @@ public class ConsentService {
         "deletedRecommendations", deletedRecs,
         "message", "DPDP consent withdrawn and workspace data permanently deleted."
     );
+  }
+
+  private Set<String> collectOwnedMerchantIds(String ownerSub) {
+    Set<String> merchantIds = new LinkedHashSet<>();
+    if (ownerSub == null || ownerSub.isBlank()) {
+      return merchantIds;
+    }
+
+    MerchantUser user = userRepo.findByGoogleSub(ownerSub).orElse(null);
+    if (user != null) {
+      addIfOwnedNonDemo(merchantIds, user.getActiveMerchantId());
+    }
+
+    addIfOwnedNonDemo(merchantIds, AuthService.privateWorkspaceId(ownerSub));
+
+    List<CopilotRecommendation> ownedRecs = recRepo.findByOwnerSub(ownerSub);
+    if (ownedRecs != null) {
+      for (CopilotRecommendation rec : ownedRecs) {
+        if (rec != null) {
+          addIfOwnedNonDemo(merchantIds, rec.getMerchantId());
+        }
+      }
+    }
+    return merchantIds;
+  }
+
+  private void addIfOwnedNonDemo(Set<String> merchantIds, String mid) {
+    if (mid == null || mid.isBlank()) {
+      return;
+    }
+    String trimmed = mid.trim();
+    if (!Transaction.DEFAULT_DEMO_MERCHANT_ID.equalsIgnoreCase(trimmed)) {
+      merchantIds.add(trimmed);
+    }
   }
 
   private ConsentStatusResponse toResponse(MerchantConsent c) {

@@ -135,6 +135,7 @@ public class CopilotService {
     String mid = user.getActiveMerchantId();
     List<Transaction> all = txRepo.findByMerchantIdOrderByTransactionTimeDesc(mid);
     List<Transaction> collections = all.stream().filter(DecisionLedger::isCollection).toList();
+    boolean hasConsent = consentService.hasActiveConsent(ownerSub);
     boolean ready = mlModelRegistry.isReady();
     ModelManifest manifest = mlModelRegistry.getManifest().orElse(null);
 
@@ -144,7 +145,7 @@ public class CopilotService {
       MerchantFeatures features = featureExtractor.extract(collections);
       boolean cashEvidence = DecisionLedger.hasCashEvidence(collections);
       MlPrediction previewPred = null;
-      if (ready) {
+      if (ready && hasConsent) {
         try {
           previewPred = mlModelRegistry.predict(features);
         } catch (Exception ignored) {
@@ -156,7 +157,7 @@ public class CopilotService {
     }
 
     return new CopilotStatusResponse(
-        consentService.hasActiveConsent(ownerSub),
+        hasConsent,
         ready,
         manifest != null ? manifest.modelName() : "NONE",
         all.size(),

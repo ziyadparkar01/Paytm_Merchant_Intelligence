@@ -245,4 +245,34 @@ class ApiControllerTest {
         .andExpect(jsonPath("$.table.columns", hasSize(greaterThan(0))))
         .andExpect(jsonPath("$.verifiedFacts", hasSize(greaterThan(0))));
   }
+
+  @Test
+  void assistantEndpointSupportsHindiHinglishAndKannadaLangParameter() throws Exception {
+    mockMvc.perform(post("/api/assistant")
+            .header("Authorization", authHeader)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"question\":\"How many transactions failed this week?\",\"lang\":\"hi\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.mode").value("DETERMINISTIC_VERIFIED"))
+        .andExpect(jsonPath("$.answer", containsString("विफल")))
+        .andExpect(jsonPath("$.answer", containsString("₹")));
+
+    mockMvc.perform(post("/api/assistant")
+            .header("Authorization", authHeader)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"question\":\"How many transactions failed this week?\",\"lang\":\"hinglish\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.mode").value("DETERMINISTIC_VERIFIED"))
+        .andExpect(jsonPath("$.answer", containsString("fail hue")))
+        .andExpect(jsonPath("$.answer", containsString("₹")));
+
+    mockMvc.perform(post("/api/assistant")
+            .header("Authorization", authHeader)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"question\":\"How many transactions failed this week?\",\"lang\":\"kn\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.mode").value("DETERMINISTIC_VERIFIED"))
+        .andExpect(jsonPath("$.answer", containsString("ವಿಫಲವಾಗಿವೆ")))
+        .andExpect(jsonPath("$.answer", containsString("₹")));
+  }
 }

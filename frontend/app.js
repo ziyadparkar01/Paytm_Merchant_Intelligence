@@ -2546,9 +2546,10 @@ async function handleAssistantSubmit(event) {
   threadEl.scrollTop = threadEl.scrollHeight;
 
   try {
+    const lang = localStorage.getItem("pmi_lang") || "en";
     const result = await apiRequest("/assistant", {
       method: "POST",
-      body: JSON.stringify({ question, history: aiChatHistory.slice(-6) }),
+      body: JSON.stringify({ question, history: aiChatHistory.slice(-6), lang }),
     });
     aiChatHistory.push(
       { role: "user", content: question },
@@ -2976,14 +2977,18 @@ function initializeLanguageSelector() {
   const select = document.getElementById("languageSelect");
   const i18n = window.PMI_I18N;
   if (!select || !i18n) return;
+  const isSupported = (val) => Boolean(val && (i18n.I18N_DICT[val] || val === "hinglish"));
   const saved = localStorage.getItem("pmi_lang") || "en";
-  select.value = i18n.I18N_DICT[saved] ? saved : "en";
+  select.value = isSupported(saved) ? saved : "en";
   i18n.applyTranslations(document, select.value);
-  select.addEventListener("change", () => {
-    const chosen = i18n.I18N_DICT[select.value] ? select.value : "en";
-    localStorage.setItem("pmi_lang", chosen);
-    i18n.applyTranslations(document, chosen);
-  });
+  if (!select.dataset.bound) {
+    select.dataset.bound = "1";
+    select.addEventListener("change", () => {
+      const chosen = isSupported(select.value) ? select.value : "en";
+      localStorage.setItem("pmi_lang", chosen);
+      i18n.applyTranslations(document, chosen);
+    });
+  }
 }
 
 function fmtInrOrNa(val) {

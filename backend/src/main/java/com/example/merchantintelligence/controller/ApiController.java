@@ -129,7 +129,9 @@ public class ApiController {
   public AssistantResponse assistant(
       @AuthenticationPrincipal AuthenticatedMerchant principal,
       @Valid @RequestBody AssistantRequest request) {
-    return assistantService.ask(resolveMerchantId(principal), request.question(), request.history());
+    String ownerSub = principal != null ? principal.subject() : null;
+    return assistantService.ask(
+        resolveMerchantId(principal), ownerSub, request.question(), request.history(), request.lang());
   }
 
   @GetMapping("/assistant/summary")

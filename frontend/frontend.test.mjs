@@ -119,8 +119,15 @@ function makeDomHarness(fetchImpl) {
       insertAdjacentHTML(_pos, html) { el.innerHTML = el._innerHTML + html; },
       prepend(child) { el.children.unshift(child); },
       appendChild(child) { el.children.push(child); return child; },
+      querySelector() { return null; },
       querySelectorAll() { return []; },
+      remove() {},
       addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+      dispatchEvent(evt) {
+        const type = typeof evt === "string" ? evt : evt?.type;
+        (listeners[type] || []).forEach((fn) => fn(evt));
+        return true;
+      },
       click() {
         if (typeof el.onclick === "function") el.onclick();
         (listeners.click || []).forEach((fn) => fn());
@@ -717,4 +724,62 @@ test("holds prevent approval and nested reconciliation balances stay consistent"
   assert.match(elements.get("copilotOverviewGrid").innerHTML, /2 pending/);
   sandbox.renderBusinessAnswers({pendingSettlementAmount: 9000},{},snapshot);
   assert.match(elements.get("copilotBusinessAnswersBody").innerHTML, /7,999.00 pending across 2/);
+});
+
+test("language selector persists hinglish/hi/kn and sends lang in /api/assistant payload", async () => {
+  for (const val of ["en", "hi", "kn", "hinglish"]) {
+    assert.match(indexHtml, new RegExp(`<option value="${val}">`));
+  }
+
+  const assistantCalls = [];
+  const { sandbox, elements } = makeDomHarness(async (url, opts) => {
+    if (String(url).endsWith("/assistant")) {
+      assistantCalls.push({ url: String(url), body: JSON.parse(opts.body) });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ answer: "Test reply", mode: "LLM_GROUNDED", verifiedFacts: [], highlights: [] }),
+        text: async () => JSON.stringify({ answer: "Test reply", mode: "LLM_GROUNDED" }),
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ googleEnabled: false }),
+      text: async () => JSON.stringify({ googleEnabled: false }),
+    };
+  });
+
+  const i18nJs = fs.readFileSync(path.join(ROOT, "i18n.js"), "utf8");
+  vm.runInContext(i18nJs, sandbox);
+  const i18n = sandbox.window.PMI_I18N;
+  assert.ok(i18n.I18N_DICT.en && i18n.I18N_DICT.hi && i18n.I18N_DICT.kn && i18n.I18N_DICT.hinglish);
+  assert.equal(i18n.getTranslation("hinglish", "payment_mix_heading"), i18n.I18N_DICT.en.payment_mix_heading);
+
+  const select = elements.get("languageSelect");
+  sandbox.initializeLanguageSelector();
+  assert.equal(select.value, "en");
+
+  // Default lang sent as "en"
+  elements.get("question").value = "How are my UPI sales?";
+  await sandbox.handleAssistantSubmit({ preventDefault() {} });
+  assert.equal(assistantCalls.at(-1).body.lang, "en");
+
+  // Switch to Hindi and verify persistence + payload
+  select.value = "hi";
+  select.dispatchEvent({ type: "change" });
+  assert.equal(sandbox.localStorage.getItem("pmi_lang"), "hi");
+  elements.get("question").value = "Aaj ka settlement kya hai?";
+  await sandbox.handleAssistantSubmit({ preventDefault() {} });
+  assert.equal(assistantCalls.at(-1).body.lang, "hi");
+
+  // Switch to Hinglish and verify persistence + re-initialization + payload
+  select.value = "hinglish";
+  select.dispatchEvent({ type: "change" });
+  assert.equal(sandbox.localStorage.getItem("pmi_lang"), "hinglish");
+  sandbox.initializeLanguageSelector();
+  assert.equal(select.value, "hinglish");
+  elements.get("question").value = "Mera Paytm share kitna hai?";
+  await sandbox.handleAssistantSubmit({ preventDefault() {} });
+  assert.equal(assistantCalls.at(-1).body.lang, "hinglish");
 });

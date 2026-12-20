@@ -164,6 +164,23 @@ class Phase6IntegrationAndDecisionTest {
   }
 
   @Test
+  void healthyKiranaAndHighPaytmMerchantsProduceNoActionRequired() throws Exception {
+    byte[] kiranaBytes = Files.readAllBytes(Paths.get("../demo-data/paytm_kirana_exempt.csv"));
+    var kiranaParsed = csvImportService.parseCsvDetailed("SYNTH_KIRANA", new ByteArrayInputStream(kiranaBytes));
+    assertThat(kiranaParsed.rejectedCount()).isZero();
+    GrowthDecisionResult kiranaDecision = decisionEngine.evaluate(null, "SYNTH_KIRANA", kiranaParsed.transactions());
+    assertThat(kiranaDecision.selectedOpportunity()).isEqualTo("NO_ACTION_REQUIRED");
+    assertThat(kiranaDecision.recommendedAction()).isEqualTo("NO_ACTION_REQUIRED");
+
+    byte[] hhpBytes = Files.readAllBytes(Paths.get("../demo-data/merchants/healthy_high_paytm.csv"));
+    var hhpParsed = csvImportService.parseCsvDetailed("SYNTH_HHP", new ByteArrayInputStream(hhpBytes));
+    assertThat(hhpParsed.rejectedCount()).isZero();
+    GrowthDecisionResult hhpDecision = decisionEngine.evaluate(null, "SYNTH_HHP", hhpParsed.transactions());
+    assertThat(hhpDecision.selectedOpportunity()).isEqualTo("NO_ACTION_REQUIRED");
+    assertThat(hhpDecision.recommendedAction()).isEqualTo("NO_ACTION_REQUIRED");
+  }
+
+  @Test
   void separatesPaymentMethodProviderAndPaymentFlowIndependently() throws Exception {
     byte[] cardBytes = Files.readAllBytes(Paths.get("../demo-data/merchants/card_opportunity.csv"));
     var parsed = csvImportService.parseCsvDetailed("SYNTH_CARD", new ByteArrayInputStream(cardBytes));

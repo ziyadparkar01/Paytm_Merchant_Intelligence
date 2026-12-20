@@ -64,9 +64,19 @@ public class AnalyticsService {
         .filter(t -> !"UNKNOWN".equalsIgnoreCase(t.getStatus()))
         .toList();
     LocalDate today = LocalDate.now();
+    LocalDate latestTxDate = all.stream()
+        .map(t -> t.getTransactionTime().toLocalDate())
+        .max(LocalDate::compareTo)
+        .orElse(today);
+    LocalDate weeklyAnchor = filterDateRange(all, today.minusDays(6), today).isEmpty()
+        ? latestTxDate
+        : today;
+    LocalDate monthlyAnchor = filterDateRange(all, today.minusDays(29), today).isEmpty()
+        ? latestTxDate
+        : today;
 
-    PeriodComparison weekly = comparePeriods("Last 7 Days vs Previous 7 Days", all, today, 7);
-    PeriodComparison monthly = comparePeriods("Last 30 Days vs Previous 30 Days", all, today, 30);
+    PeriodComparison weekly = comparePeriods("Last 7 Days vs Previous 7 Days", all, weeklyAnchor, 7);
+    PeriodComparison monthly = comparePeriods("Last 30 Days vs Previous 30 Days", all, monthlyAnchor, 30);
 
     List<ChannelReliability> channelReliability = computeChannelReliability(all);
     List<FailureReasonStat> failureReasons = computeFailureReasons(all);
@@ -76,9 +86,12 @@ public class AnalyticsService {
     List<AnomalyAlert> anomalies = detectAnomalies(all);
     List<GrowthRecommendation> recommendations =
         buildRecommendations(channelReliability, failureReasons, peakActivity, economics);
+    LocalDate anchoredWeekly = weeklyAnchor.equals(today) ? null : weeklyAnchor;
+    LocalDate anchoredMonthly = monthlyAnchor.equals(today) ? null : monthlyAnchor;
     String summary = all.isEmpty()
         ? "No reported payment statuses. Success and failure rates are unavailable."
-        : buildBusinessSummary(weekly, monthly, peakActivity, economics, failureReasons);
+        : buildBusinessSummary(weekly, monthly, peakActivity, economics, failureReasons,
+            anchoredWeekly, anchoredMonthly);
     if (receipts.size() > all.size()) {
       summary += " Excluded " + (receipts.size() - all.size()) + " receipts with unknown status.";
     }
@@ -100,13 +113,13 @@ public class AnalyticsService {
   private PeriodComparison comparePeriods(
       String label,
       List<Transaction> all,
-      LocalDate today,
+      LocalDate anchorDate,
       int days) {
-    LocalDate currentStart = today.minusDays(days - 1L);
+    LocalDate currentStart = anchorDate.minusDays(days - 1L);
     LocalDate prevStart = currentStart.minusDays(days);
     LocalDate prevEnd = currentStart.minusDays(1);
 
-    List<Transaction> current = filterDateRange(all, currentStart, today);
+    List<Transaction> current = filterDateRange(all, currentStart, anchorDate);
     List<Transaction> previous = filterDateRange(all, prevStart, prevEnd);
 
     BigDecimal currentVol = sumSuccessfulAmount(current);
@@ -401,19 +414,29 @@ public class AnalyticsService {
       PeriodComparison monthly,
       PeakActivity peak,
       PaymentMixEconomics economics,
-      List<FailureReasonStat> failureReasons) {
+      List<FailureReasonStat> failureReasons,
+      LocalDate anchoredWeekly,
+      LocalDate anchoredMonthly) {
     String weeklyDirection = weekly.volumeChangePct() >= 0 ? "up" : "down";
     String topFailure = failureReasons.isEmpty() ? "none" : failureReasons.get(0).reason();
+    String weeklyAnchorNote = anchoredWeekly != null
+        ? " (anchored to latest ledger date " + anchoredWeekly + ")"
+        : "";
+    String monthlyAnchorNote = anchoredMonthly != null
+        ? " (anchored to latest ledger date " + anchoredMonthly + ")"
+        : "";
 
     return String.format(
-        "Over the last 7 days, successful volume is ₹%s (%s %.1f%% vs previous week) at a %.1f%% success rate. "
-            + "Over the last 30 days, successful volume reached ₹%s. "
+        "Over the last 7 days%s, successful volume is ₹%s (%s %.1f%% vs previous week) at a %.1f%% success rate. "
+            + "Over the last 30 days%s, successful volume reached ₹%s. "
             + "UPI accounts for %.1f%% of successful volume, peak counter traffic occurs between %s on %ss, "
             + "and the top failure cause is %s.",
+        weeklyAnchorNote,
         weekly.currentVolume().setScale(0, RoundingMode.HALF_UP),
         weeklyDirection,
         Math.abs(weekly.volumeChangePct()),
         weekly.currentSuccessRate(),
+        monthlyAnchorNote,
         monthly.currentVolume().setScale(0, RoundingMode.HALF_UP),
         economics.upiVolumeSharePct(),
         peak.peakHourWindow(),

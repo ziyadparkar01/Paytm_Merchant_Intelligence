@@ -36,6 +36,7 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -71,6 +72,12 @@ public class AssistantService {
       "(?:top|last|recent|latest|first|show)\\s+([1-9][0-9]?)",
       Pattern.CASE_INSENSITIVE
   );
+  private static final Pattern EMAIL_OR_VPA_PATTERN = Pattern.compile(
+      "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+"
+  );
+  private static final Pattern PHONE_PATTERN = Pattern.compile(
+      "(?:\\+?\\d{1,3}[\\s-])?(?:\\b\\d{8,15}\\b|\\b\\d{4,5}[\\s-]\\d{4,6}\\b|\\b\\d{3}[\\s-]\\d{3}[\\s-]\\d{4}\\b)|\\+\\d{8,15}\\b"
+  );
 
   private static final Set<String> STOP_WORDS = Set.of(
       "how", "much", "many", "did", "do", "does", "was", "were", "is", "are", "the", "a", "an",
@@ -101,6 +108,7 @@ public class AssistantService {
   private final ReconciliationService reconciliationService;
   private final LlmClient llmClient;
   private final ObjectMapper objectMapper;
+  private final ConsentService consentService;
 
   public AssistantService(
       TransactionRepository repo,
@@ -109,20 +117,33 @@ public class AssistantService {
       ReconciliationService reconciliationService,
       LlmClient llmClient,
       ObjectMapper objectMapper) {
+    this(repo, merchantService, analyticsService, reconciliationService, llmClient, objectMapper, null);
+  }
+
+  @Autowired
+  public AssistantService(
+      TransactionRepository repo,
+      MerchantService merchantService,
+      AnalyticsService analyticsService,
+      ReconciliationService reconciliationService,
+      LlmClient llmClient,
+      ObjectMapper objectMapper,
+      ConsentService consentService) {
     this.repo = repo;
     this.merchantService = merchantService;
     this.analyticsService = analyticsService;
     this.reconciliationService = reconciliationService;
     this.llmClient = llmClient;
     this.objectMapper = objectMapper;
+    this.consentService = consentService;
   }
 
   public AssistantResponse ask(String rawQuestion) {
-    return ask(Transaction.DEFAULT_DEMO_MERCHANT_ID, rawQuestion, List.of());
+    return ask(Transaction.DEFAULT_DEMO_MERCHANT_ID, null, rawQuestion, List.of(), "en");
   }
 
   public AssistantResponse ask(String merchantId, String rawQuestion) {
-    return ask(merchantId, rawQuestion, List.of());
+    return ask(merchantId, null, rawQuestion, List.of(), "en");
   }
 
   public AssistantResponse summarizeWorkspace(String merchantId) {
@@ -160,7 +181,22 @@ public class AssistantService {
   }
 
   public AssistantResponse ask(String merchantId, String rawQuestion, List<ChatTurn> history) {
+    return ask(merchantId, null, rawQuestion, history, "en");
+  }
+
+  public AssistantResponse ask(
+      String merchantId, String rawQuestion, List<ChatTurn> history, String lang) {
+    return ask(merchantId, null, rawQuestion, history, lang);
+  }
+
+  public AssistantResponse ask(
+      String merchantId,
+      String ownerSub,
+      String rawQuestion,
+      List<ChatTurn> history,
+      String lang) {
     String mid = normalizeMerchant(merchantId);
+    String normalizedLang = normalizeLang(lang);
     String question = rawQuestion == null ? "" : rawQuestion.trim();
     if (question.isBlank() || question.length() > 500) {
       throw new IllegalArgumentException("Question must contain 1–500 characters.");
@@ -179,19 +215,25 @@ public class AssistantService {
     List<String> highlights = extractHighlights(effectiveQuestion, snapshot, counterpartyMatch, filters);
     List<String> followUps = suggestFollowUps(effectiveQuestion, snapshot, filters);
 
-    if (llmClient.isConfigured()) {
+    boolean consentPermitted = consentService == null
+        || (ownerSub != null && consentService.hasActiveConsent(ownerSub));
+    if (llmClient.isConfigured() && consentPermitted) {
+      String systemPrompt = buildSystemPrompt(normalizedLang);
       String contextJson = serializeContext(snapshot, counterpartyMatch);
       String userPrompt = "Workspace Data (JSON):\n" + contextJson + "\n\nQuestion: " + question;
       Optional<String> llmReply = safeHistory.isEmpty()
-          ? llmClient.generateGroundedAnswer(SYSTEM_PROMPT, userPrompt)
-          : llmClient.generateGroundedAnswer(SYSTEM_PROMPT, safeHistory, userPrompt);
-      if (llmReply.isPresent()) {
+          ? llmClient.generateGroundedAnswer(systemPrompt, userPrompt)
+          : llmClient.generateGroundedAnswer(systemPrompt, safeHistory, userPrompt);
+      boolean hasCashEvidence = DecisionLedger.hasCashEvidence(snapshot.allTransactions());
+      if (llmReply.isPresent()
+          && ComplianceGuardrail.isSafeAssistantOutput(llmReply.get(), hasCashEvidence)) {
         return new AssistantResponse(
             llmReply.get(), MODE_LLM_GROUNDED, WORKSPACE_NOTE, factsUsed, table, highlights, followUps);
       }
     }
 
-    String answer = answerDeterministically(effectiveQuestion, snapshot, counterpartyMatch, filters);
+    String answer = answerDeterministically(
+        effectiveQuestion, snapshot, counterpartyMatch, filters, normalizedLang);
     return new AssistantResponse(
         answer, MODE_DETERMINISTIC, WORKSPACE_NOTE, factsUsed, table, highlights, followUps);
   }
@@ -864,6 +906,19 @@ public class AssistantService {
       String question,
       VerifiedSnapshot s,
       CounterpartyQueryResult counterpartyMatch,
+      QueryFilters filters,
+      String lang) {
+    String englishAnswer = answerDeterministicallyEn(question, s, counterpartyMatch, filters);
+    if ("en".equals(lang)) {
+      return englishAnswer;
+    }
+    return localizeDeterministic(lang, englishAnswer, question.toLowerCase(Locale.ROOT), s, counterpartyMatch, filters);
+  }
+
+  private String answerDeterministicallyEn(
+      String question,
+      VerifiedSnapshot s,
+      CounterpartyQueryResult counterpartyMatch,
       QueryFilters filters) {
     if (s.dashboard().totalTransactions() == 0) {
       return "Your workspace has 0 transactions right now. Upload a statement PDF/CSV (or connect Razorpay if admin), then ask anything about your payments.";
@@ -1038,6 +1093,171 @@ public class AssistantService {
     }
 
     return buildExecutiveDigest(s);
+  }
+
+  private String localizeDeterministic(
+      String lang,
+      String englishAnswer,
+      String q,
+      VerifiedSnapshot s,
+      CounterpartyQueryResult counterpartyMatch,
+      QueryFilters filters) {
+    if (s.dashboard().totalTransactions() == 0) {
+      return switch (lang) {
+        case "hi" -> "आपके कार्यक्षेत्र में अभी 0 लेन-देन हैं। अपने भुगतान विश्लेषण देखने के लिए स्टेटमेंट PDF/CSV अपलोड करें।";
+        case "hinglish" -> "Aapke workspace mein abhi 0 transactions hain. Apna payment breakdown dekhne ke liye statement PDF/CSV upload karein.";
+        case "kn" -> "ನಿಮ್ಮ ಕಾರ್ಯಕ್ಷೇತ್ರದಲ್ಲಿ ಸದ್ಯಕ್ಕೆ 0 ವ್ಯವಹಾರಗಳಿವೆ. ಪಾವತಿ ವಿವರಗಳನ್ನು ನೋಡಲು ಸ್ಟೇಟ್‌ಮೆಂಟ್ PDF/CSV ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.";
+        default -> englishAnswer;
+      };
+    }
+    if (isCategoryQuestion(q) && !s.categoryBreakdown().isEmpty()) {
+      CategoryStat top = s.categoryBreakdown().get(0);
+      return switch (lang) {
+        case "hi" -> String.format("%d खर्च श्रेणियाँ मिलीं: सबसे बड़ी श्रेणी %s (%s, %d लेन-देन) है।",
+            s.categoryBreakdown().size(), top.category(), money(top.totalAmount()), top.count());
+        case "hinglish" -> String.format("%d spending categories mili: sabse badi category %s (%s, %d transactions) hai.",
+            s.categoryBreakdown().size(), top.category(), money(top.totalAmount()), top.count());
+        case "kn" -> String.format("%d ಖರ್ಚು ವಿಭಾಗಗಳು ಕಂಡುಬಂದಿವೆ: ಅತಿ ದೊಡ್ಡ ವಿಭಾಗ %s (%s, %d ವ್ಯವಹಾರಗಳು).",
+            s.categoryBreakdown().size(), top.category(), money(top.totalAmount()), top.count());
+        default -> englishAnswer;
+      };
+    }
+    boolean specificQuery = isCoachingQuestion(q) || filters.category() != null
+        || q.contains("recurring") || q.contains("most frequent") || q.contains("often")
+        || filters.month() != null
+        || (counterpartyMatch != null && !counterpartyMatch.matches().isEmpty() && !isGenericOverviewQuestion(q))
+        || hasTransactionSliceQuery(q, filters)
+        || q.contains("who") || q.contains("merchant") || q.contains("person") || q.contains("people") || q.contains("shop")
+        || q.contains("largest") || q.contains("biggest") || q.contains("average") || q.contains("avg")
+        || q.contains("breakdown");
+    if (!specificQuery && (q.contains("spend") || q.contains("spent") || q.contains("flow")
+        || (q.contains("sent") && q.contains("receiv")) || q.contains("income") || q.contains("balance"))) {
+      CashFlowSummary cf = s.cashFlow();
+      if (cf.hasSplitDirections()) {
+        BigDecimal net = cf.receivedTotal().subtract(cf.sentTotal());
+        String netStr = (net.compareTo(BigDecimal.ZERO) >= 0 ? "+" : "-") + money(net.abs());
+        return switch (lang) {
+          case "hi" -> String.format("%s से %s तक: आपने %s भेजे (%d भुगतान) और %s प्राप्त किए (%d प्राप्तियाँ), शुद्ध प्रवाह %s रहा। औसत लेन-देन %s है।",
+              cf.earliestDate(), cf.latestDate(), money(cf.sentTotal()), cf.sentCount(),
+              money(cf.receivedTotal()), cf.receivedCount(), netStr, money(cf.averageAmount()));
+          case "hinglish" -> String.format("%s se %s tak: aapne %s bheje (%d payments) aur %s receive kiye (%d receipts), net flow %s raha. Average transaction %s hai.",
+              cf.earliestDate(), cf.latestDate(), money(cf.sentTotal()), cf.sentCount(),
+              money(cf.receivedTotal()), cf.receivedCount(), netStr, money(cf.averageAmount()));
+          case "kn" -> String.format("%s ರಿಂದ %s ವರೆಗೆ: ನೀವು %s ಕಳುಹಿಸಿದ್ದೀರಿ (%d ಪಾವತಿಗಳು) ಮತ್ತು %s ಸ್ವೀಕರಿಸಿದ್ದೀರಿ (%d ಸ್ವೀಕೃತಿಗಳು), ನಿವ್ವಳ ಹರಿವು %s. ಸರಾಸರಿ ವ್ಯವಹಾರ %s.",
+              cf.earliestDate(), cf.latestDate(), money(cf.sentTotal()), cf.sentCount(),
+              money(cf.receivedTotal()), cf.receivedCount(), netStr, money(cf.averageAmount()));
+          default -> englishAnswer;
+        };
+      }
+      return switch (lang) {
+        case "hi" -> String.format("%d सफल लेन-देन (%s से %s) में कुल राशि %s रही (औसत %s प्रति लेन-देन)।",
+            s.dashboard().successfulTransactions(), cf.earliestDate(), cf.latestDate(),
+            money(s.dashboard().totalTransactionValue()), money(cf.averageAmount()));
+        case "hinglish" -> String.format("%d successful transactions (%s se %s) mein total volume %s raha (average %s per transaction).",
+            s.dashboard().successfulTransactions(), cf.earliestDate(), cf.latestDate(),
+            money(s.dashboard().totalTransactionValue()), money(cf.averageAmount()));
+        case "kn" -> String.format("%d ಯಶಸ್ವಿ ವ್ಯವಹಾರಗಳಲ್ಲಿ (%s ರಿಂದ %s) ಒಟ್ಟು ಮೊತ್ತ %s (ಸರಾಸರಿ %s ಪ್ರತಿ ವ್ಯವಹಾರ).",
+            s.dashboard().successfulTransactions(), cf.earliestDate(), cf.latestDate(),
+            money(s.dashboard().totalTransactionValue()), money(cf.averageAmount()));
+        default -> englishAnswer;
+      };
+    }
+    if (!specificQuery && (q.contains("highest") || q.contains("best day") || q.contains("peak day") || q.contains("max"))) {
+      PeakActivity peak = s.smart().peakActivity();
+      return switch (lang) {
+        case "hi" -> String.format("सबसे अधिक सफल लेन-देन मूल्य %s रहा जो %s को दर्ज हुआ। सबसे व्यस्त दिन %s और पीक समय %s (%d लेन-देन) है।",
+            money(peak.highestDayVolume()), peak.highestDayDate(), peak.peakDayOfWeek(), peak.peakHourWindow(), peak.peakHourTransactions());
+        case "hinglish" -> String.format("Sabse zyada successful transaction value %s tha jo %s ko record hua. Busiest day %s aur peak hour %s (%d transactions) hai.",
+            money(peak.highestDayVolume()), peak.highestDayDate(), peak.peakDayOfWeek(), peak.peakHourWindow(), peak.peakHourTransactions());
+        case "kn" -> String.format("ಅತಿ ಹೆಚ್ಚು ಯಶಸ್ವಿ ವ್ಯವಹಾರ ಮೌಲ್ಯ %s ಆಗಿದ್ದು %s ರಂದು ದಾಖಲಾಗಿದೆ. ಅತಿ ಹೆಚ್ಚು ವ್ಯವಹಾರದ ದಿನ %s ಮತ್ತು ಗರಿಷ್ಠ ಸಮಯ %s (%d ವ್ಯವಹಾರಗಳು).",
+            money(peak.highestDayVolume()), peak.highestDayDate(), peak.peakDayOfWeek(), peak.peakHourWindow(), peak.peakHourTransactions());
+        default -> englishAnswer;
+      };
+    }
+    if (!specificQuery && q.contains("today")) {
+      return switch (lang) {
+        case "hi" -> String.format("आज (%s) %d सफल लेन-देन में कुल %s दर्ज हुए (आज %d विफल लेन-देन)।",
+            s.todayDate(), s.todaySuccessCount(), money(s.todaySuccessValue()), s.todayFailedCount());
+        case "hinglish" -> String.format("Aaj (%s) %d successful transactions mein total %s record hua (aaj %d failed transactions).",
+            s.todayDate(), s.todaySuccessCount(), money(s.todaySuccessValue()), s.todayFailedCount());
+        case "kn" -> String.format("ಇಂದು (%s) %d ಯಶಸ್ವಿ ವ್ಯವಹಾರಗಳಲ್ಲಿ ಒಟ್ಟು %s ದಾಖಲಾಗಿದೆ (ಇಂದು %d ವಿಫಲ ವ್ಯವಹಾರಗಳು).",
+            s.todayDate(), s.todaySuccessCount(), money(s.todaySuccessValue()), s.todayFailedCount());
+        default -> englishAnswer;
+      };
+    }
+    if (!specificQuery && q.contains("fail") && (q.contains("week") || q.contains("7 day") || q.contains("recent"))) {
+      String topReason = s.smart().topFailureReasons().isEmpty() ? "none" : s.smart().topFailureReasons().get(0).reason();
+      return switch (lang) {
+        case "hi" -> String.format("पिछले 7 दिनों में %d लेन-देन विफल रहे (सफल राशि: %s)। कुल %d लेन-देन विफल हुए और मुख्य कारण %s है।",
+            s.weekFailedCount(), money(s.weekSuccessValue()), s.dashboard().failedTransactions(), topReason);
+        case "hinglish" -> String.format("Pichle 7 dino mein %d transactions fail hue (successful volume: %s). Total %d transactions fail hue aur top failure reason %s hai.",
+            s.weekFailedCount(), money(s.weekSuccessValue()), s.dashboard().failedTransactions(), topReason);
+        case "kn" -> String.format("ಕಳೆದ 7 ದಿನಗಳಲ್ಲಿ %d ವ್ಯವಹಾರಗಳು ವಿಫಲವಾಗಿವೆ (ಯಶಸ್ವಿ ಮೊತ್ತ: %s). ಒಟ್ಟು %d ವ್ಯವಹಾರಗಳು ವಿಫಲವಾಗಿದ್ದು ಪ್ರಮುಖ ಕಾರಣ %s ಆಗಿದೆ.",
+            s.weekFailedCount(), money(s.weekSuccessValue()), s.dashboard().failedTransactions(), topReason);
+        default -> englishAnswer;
+      };
+    }
+    if (!specificQuery && (q.contains("fail") || q.contains("issue") || q.contains("problem") || q.contains("reason"))) {
+      String topReason = s.smart().topFailureReasons().isEmpty() ? "none" : s.smart().topFailureReasons().get(0).reason();
+      return switch (lang) {
+        case "hi" -> String.format("कुल %d में से %d लेन-देन विफल रहे (%.1f%% सफलता दर)। मुख्य विफलता कारण %s है।",
+            s.dashboard().totalTransactions(), s.dashboard().failedTransactions(), s.dashboard().successRate(), topReason);
+        case "hinglish" -> String.format("Total %d mein se %d transactions fail hue (%.1f%% success rate). Top failure reason %s hai.",
+            s.dashboard().totalTransactions(), s.dashboard().failedTransactions(), s.dashboard().successRate(), topReason);
+        case "kn" -> String.format("ಒಟ್ಟು %d ರಲ್ಲಿ %d ವ್ಯವಹಾರಗಳು ವಿಫಲವಾಗಿವೆ (%.1f%% ಯಶಸ್ಸಿನ ದರ). ಪ್ರಮುಖ ವಿಫಲತೆ ಕಾರಣ %s.",
+            s.dashboard().totalTransactions(), s.dashboard().failedTransactions(), s.dashboard().successRate(), topReason);
+        default -> englishAnswer;
+      };
+    }
+    if (!specificQuery && (q.contains("reconcil") || q.contains("settle") || q.contains("discrepanc") || q.contains("unmatched"))) {
+      SettlementSummary r = s.reconciliation();
+      return switch (lang) {
+        case "hi" -> String.format("निपटान सारांश: %d में से %d सफल लेन-देन निपटाए गए (%.1f%%)। अपेक्षित शुद्ध निपटान %s बनाम %s निपटाया गया; %s लंबित, %d असंगत (%s) और %d में अंतर %s है।",
+            r.totalSuccessfulCount(), r.settledCount(), r.reconciledRatePct(), money(r.expectedNetAmount()),
+            money(r.actualSettledAmount()), money(r.pendingSettlementAmount()), r.unmatchedCount(),
+            money(r.unmatchedAmount()), r.discrepancyCount(), money(r.totalDiscrepancyGap()));
+        case "hinglish" -> String.format("Reconciliation summary: %d mein se %d successful transactions settle hue (%.1f%%). Expected net %s vs %s settled; %s pending, %d unmatched (%s) aur %d discrepancies %s hain.",
+            r.totalSuccessfulCount(), r.settledCount(), r.reconciledRatePct(), money(r.expectedNetAmount()),
+            money(r.actualSettledAmount()), money(r.pendingSettlementAmount()), r.unmatchedCount(),
+            money(r.unmatchedAmount()), r.discrepancyCount(), money(r.totalDiscrepancyGap()));
+        case "kn" -> String.format("ಸೆಟಲ್‌ಮೆಂಟ್ ಸಾರಾಂಶ: %d ರಲ್ಲಿ %d ಯಶಸ್ವಿ ವ್ಯವಹಾರಗಳು ಸೆಟಲ್ ಆಗಿವೆ (%.1f%%). ನಿರೀಕ್ಷಿತ %s vs ಸೆಟಲ್ %s; %s ಬಾಕಿ, %d ಹೊಂದಾಣಿಕೆಯಾಗದ (%s) ಮತ್ತು %d ವ್ಯತ್ಯಾಸಗಳು %s.",
+            r.totalSuccessfulCount(), r.settledCount(), r.reconciledRatePct(), money(r.expectedNetAmount()),
+            money(r.actualSettledAmount()), money(r.pendingSettlementAmount()), r.unmatchedCount(),
+            money(r.unmatchedAmount()), r.discrepancyCount(), money(r.totalDiscrepancyGap()));
+        default -> englishAnswer;
+      };
+    }
+    if (!specificQuery && q.contains("success rate")) {
+      return switch (lang) {
+        case "hi" -> String.format("कुल सफलता दर %.1f%% है (%d में से %d सफल लेन-देन; पिछले 7 दिन: %.1f%%)।",
+            s.dashboard().successRate(), s.dashboard().totalTransactions(),
+            s.dashboard().successfulTransactions(), s.smart().weeklyComparison().currentSuccessRate());
+        case "hinglish" -> String.format("Overall success rate %.1f%% hai (%d mein se %d successful transactions; pichle 7 din: %.1f%%).",
+            s.dashboard().successRate(), s.dashboard().totalTransactions(),
+            s.dashboard().successfulTransactions(), s.smart().weeklyComparison().currentSuccessRate());
+        case "kn" -> String.format("ಒಟ್ಟಾರೆ ಯಶಸ್ಸಿನ ದರ %.1f%% ಆಗಿದೆ (%d ರಲ್ಲಿ %d ಯಶಸ್ವಿ ವ್ಯವಹಾರಗಳು; ಕಳೆದ 7 ದಿನಗಳು: %.1f%%).",
+            s.dashboard().successRate(), s.dashboard().totalTransactions(),
+            s.dashboard().successfulTransactions(), s.smart().weeklyComparison().currentSuccessRate());
+        default -> englishAnswer;
+      };
+    }
+    if (!specificQuery && (q.contains("total") || q.contains("received") || q.contains("revenue"))) {
+      return switch (lang) {
+        case "hi" -> String.format("%d सफल लेन-देन का कुल मूल्य %s है (आज %s)।",
+            s.dashboard().successfulTransactions(), money(s.dashboard().totalTransactionValue()), money(s.todaySuccessValue()));
+        case "hinglish" -> String.format("%d successful transactions ka total value %s hai (aaj %s).",
+            s.dashboard().successfulTransactions(), money(s.dashboard().totalTransactionValue()), money(s.todaySuccessValue()));
+        case "kn" -> String.format("%d ಯಶಸ್ವಿ ವ್ಯವಹಾರಗಳ ಒಟ್ಟು ಮೌಲ್ಯ %s ಆಗಿದೆ (ಇಂದು %s).",
+            s.dashboard().successfulTransactions(), money(s.dashboard().totalTransactionValue()), money(s.todaySuccessValue()));
+        default -> englishAnswer;
+      };
+    }
+    return switch (lang) {
+      case "hi" -> "सत्यापित कार्यक्षेत्र विवरण: " + englishAnswer;
+      case "hinglish" -> "Verified workspace summary: " + englishAnswer;
+      case "kn" -> "ಪರಿಶೀಲಿಸಿದ ಕಾರ್ಯಕ್ಷೇತ್ರದ ವಿವರ: " + englishAnswer;
+      default -> englishAnswer;
+    };
   }
 
   private String formatCategoryAnswer(VerifiedSnapshot s) {
@@ -1455,7 +1675,11 @@ public class AssistantService {
   }
 
   private String classifyCategory(Transaction t) {
-    String label = (t.getCustomerLabel() == null ? "" : t.getCustomerLabel()).toLowerCase(Locale.ROOT);
+    return classifyCategoryLabel(t == null ? null : t.getCustomerLabel());
+  }
+
+  private String classifyCategoryLabel(String rawLabel) {
+    String label = (rawLabel == null ? "" : rawLabel).toLowerCase(Locale.ROOT);
     if (label.contains("dominos") || label.contains("pizza") || label.contains("cafe")
         || label.contains("restaurant") || label.contains("zomato") || label.contains("swiggy")
         || label.contains("mcdonald") || label.contains("mc donald") || label.contains("kfc")
@@ -1717,6 +1941,7 @@ public class AssistantService {
   }
 
   private String serializeContext(VerifiedSnapshot s, CounterpartyQueryResult counterpartyMatch) {
+    PiiRedactor redactor = new PiiRedactor();
     Map<String, Object> ctx = new LinkedHashMap<>();
     ctx.put("todayDate", s.todayDate());
     ctx.put("todaySuccessfulValue", s.todaySuccessValue());
@@ -1735,21 +1960,28 @@ public class AssistantService {
         "averageAmount", s.cashFlow().averageAmount(),
         "dateRange", s.cashFlow().earliestDate() + " to " + s.cashFlow().latestDate()
     ));
-    ctx.put("categoryBreakdown", s.categoryBreakdown());
-    ctx.put("topRecipients", s.topPaid());
-    ctx.put("topSenders", s.topReceived());
+    ctx.put("categoryBreakdown", s.categoryBreakdown().stream()
+        .map(c -> new CategoryStat(
+            c.category(), c.totalAmount(), c.count(), redactor.redactLabel(c.topExample())))
+        .toList());
+    ctx.put("topRecipients", s.topPaid().stream()
+        .map(c -> new CounterpartyStat(redactor.redactLabel(c.name()), c.totalAmount(), c.count()))
+        .toList());
+    ctx.put("topSenders", s.topReceived().stream()
+        .map(c -> new CounterpartyStat(redactor.redactLabel(c.name()), c.totalAmount(), c.count()))
+        .toList());
     ctx.put("monthlyBreakdown", s.monthlyBreakdown());
     ctx.put("recentTransactions", s.allTransactions().stream().limit(25)
-        .map(t -> t.getTransactionTime().toLocalDate() + " | " + t.getCustomerLabel()
+        .map(t -> t.getTransactionTime().toLocalDate() + " | " + redactCounterparty(t, redactor)
             + " | " + classifyCategory(t) + " | " + directionLabel(t)
             + " | " + money(t.getAmount()) + " | " + t.getStatus())
         .toList());
     if (counterpartyMatch != null && !counterpartyMatch.matches().isEmpty()) {
       ctx.put("matchedCounterparty", Map.of(
-          "keyword", counterpartyMatch.queryTerm(),
+          "keyword", redactor.redactKeyword(counterpartyMatch.queryTerm(), counterpartyMatch.matches()),
           "count", counterpartyMatch.matches().size(),
           "recent", counterpartyMatch.matches().stream().limit(10)
-              .map(t -> t.getTransactionTime().toLocalDate() + " | " + t.getCustomerLabel()
+              .map(t -> t.getTransactionTime().toLocalDate() + " | " + redactCounterparty(t, redactor)
                   + " | " + money(t.getAmount()) + " | " + t.getPaymentChannel())
               .toList()
       ));
@@ -1765,6 +1997,80 @@ public class AssistantService {
       return objectMapper.writeValueAsString(ctx);
     } catch (JsonProcessingException ex) {
       return ctx.toString();
+    }
+  }
+
+  private String redactCounterparty(Transaction t, PiiRedactor redactor) {
+    return t == null ? "Unknown" : redactor.redactLabel(t.getCustomerLabel());
+  }
+
+  private String normalizeLang(String lang) {
+    if (lang == null || lang.isBlank()) {
+      return "en";
+    }
+    return switch (lang.trim().toLowerCase(Locale.ROOT)) {
+      case "hi", "hindi" -> "hi";
+      case "hinglish", "hi-en", "hi_en" -> "hinglish";
+      case "kn", "kannada" -> "kn";
+      default -> "en";
+    };
+  }
+
+  private String buildSystemPrompt(String lang) {
+    String extra = switch (lang) {
+      case "hi" ->
+          "\nRespond in natural, clear Hindi (Devanagari script) using ONLY exact backend JSON facts and ₹ symbols for amounts.";
+      case "hinglish" ->
+          "\nRespond in natural Hinglish (conversational Hindi in Roman/Latin script mixed with clear English financial terms) using ONLY exact backend JSON facts and ₹ symbols for amounts.";
+      case "kn" ->
+          "\nRespond in natural, clear Kannada (ಕನ್ನಡ script) using ONLY exact backend JSON facts and ₹ symbols for amounts.";
+      default -> "";
+    };
+    return SYSTEM_PROMPT + extra;
+  }
+
+  private final class PiiRedactor {
+    private final Map<String, String> contactAliases = new LinkedHashMap<>();
+
+    String redactLabel(String rawLabel) {
+      if (rawLabel == null || rawLabel.isBlank()) {
+        return "Unknown";
+      }
+      String trimmed = rawLabel.trim();
+      String category = classifyCategoryLabel(trimmed);
+      boolean hasSensitiveId = EMAIL_OR_VPA_PATTERN.matcher(trimmed).find()
+          || PHONE_PATTERN.matcher(trimmed).find();
+      if ("P2P Transfers".equals(category) || hasSensitiveId && isPureSensitiveLabel(trimmed)) {
+        return contactAliases.computeIfAbsent(
+            trimmed.toLowerCase(Locale.ROOT),
+            ignored -> "Contact-" + (contactAliases.size() + 1));
+      }
+      if (hasSensitiveId) {
+        String scrubbed = EMAIL_OR_VPA_PATTERN.matcher(trimmed).replaceAll("[REDACTED_ID]");
+        return PHONE_PATTERN.matcher(scrubbed).replaceAll("[REDACTED_PHONE]").trim();
+      }
+      return trimmed;
+    }
+
+    String redactKeyword(String keyword, List<Transaction> matches) {
+      if (keyword == null || keyword.isBlank()) {
+        return "";
+      }
+      boolean allP2p = matches != null && !matches.isEmpty()
+          && matches.stream().allMatch(t -> "P2P Transfers".equals(classifyCategory(t)));
+      if (allP2p && matches.size() > 0) {
+        return redactLabel(matches.get(0).getCustomerLabel());
+      }
+      if (EMAIL_OR_VPA_PATTERN.matcher(keyword).find() || PHONE_PATTERN.matcher(keyword).find()) {
+        return "[REDACTED_QUERY]";
+      }
+      return keyword;
+    }
+
+    private boolean isPureSensitiveLabel(String trimmed) {
+      String withoutPii = EMAIL_OR_VPA_PATTERN.matcher(trimmed).replaceAll("");
+      withoutPii = PHONE_PATTERN.matcher(withoutPii).replaceAll("").replaceAll("[^A-Za-z]", "");
+      return withoutPii.isEmpty();
     }
   }
 

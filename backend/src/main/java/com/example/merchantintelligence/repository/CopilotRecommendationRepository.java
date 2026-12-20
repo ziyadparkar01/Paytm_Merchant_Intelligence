@@ -11,6 +11,8 @@ import org.springframework.transaction.annotation.Transactional;
  */
 public interface CopilotRecommendationRepository extends JpaRepository<CopilotRecommendation, Long> {
 
+  List<CopilotRecommendation> findByOwnerSub(String ownerSub);
+
   List<CopilotRecommendation> findByMerchantIdOrderByCreatedAtDesc(String merchantId);
 
   List<CopilotRecommendation> findByMerchantIdAndOwnerSubOrderByCreatedAtDesc(

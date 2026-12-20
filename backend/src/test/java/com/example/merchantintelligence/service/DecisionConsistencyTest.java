@@ -120,6 +120,8 @@ class DecisionConsistencyTest {
     var result = intelligence.analyze(features, prediction, DecisionLedger.from(rows));
     assertThat(result.selected().recommendationCategory()).isEqualTo("HIGH_TICKET_RETENTION");
     assertThat(result.selected().projectedRetainedMonthlyInr()).isZero();
+    assertThat(result.selected().benefitSummary())
+        .isEqualTo("No failed >₹2,000 UPI attempts recorded; ₹0.00 UPI recovery scenario.");
     assertThat(result.selected().actionRationale()).doesNotContain("EMI", "bank timeouts");
   }
 }

@@ -5,12 +5,20 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.example.merchantintelligence.dto.AssistantRequest.ChatTurn;
 import com.example.merchantintelligence.dto.AssistantResponse;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
+import com.example.merchantintelligence.model.MerchantConsent;
 import com.example.merchantintelligence.model.Transaction;
+import com.example.merchantintelligence.repository.CopilotRecommendationRepository;
+import com.example.merchantintelligence.repository.MerchantConsentRepository;
+import com.example.merchantintelligence.repository.MerchantUserRepository;
 import com.example.merchantintelligence.repository.TransactionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
@@ -266,5 +274,156 @@ class AssistantServiceTest {
         .isEqualTo("https://api.groq.com/openai/v1/chat/completions");
     assertThat(ReflectionTestUtils.getField(groq, "model"))
         .isEqualTo("llama-3.3-70b-versatile");
+  }
+
+  @Test
+  void supportsHindiHinglishAndKannadaInDeterministicAndLlmModes() {
+    stubDemoMerchantDataset();
+    String mid = Transaction.DEFAULT_DEMO_MERCHANT_ID;
+    when(llmClient.isConfigured()).thenReturn(false);
+
+    AssistantResponse hindi = assistantService.ask(
+        mid, "How many transactions failed this week?", List.of(), "hi");
+    assertThat(hindi.mode()).isEqualTo("DETERMINISTIC_VERIFIED");
+    assertThat(hindi.answer()).contains("विफल").contains("₹14500.00").contains("1");
+
+    AssistantResponse hinglish = assistantService.ask(
+        mid, "How many transactions failed this week?", List.of(), "hinglish");
+    assertThat(hinglish.mode()).isEqualTo("DETERMINISTIC_VERIFIED");
+    assertThat(hinglish.answer()).contains("fail hue").contains("₹14500.00");
+
+    AssistantResponse kannada = assistantService.ask(
+        mid, "How many transactions failed this week?", List.of(), "kn");
+    assertThat(kannada.mode()).isEqualTo("DETERMINISTIC_VERIFIED");
+    assertThat(kannada.answer()).contains("ವಿಫಲವಾಗಿವೆ").contains("₹14500.00");
+
+    when(llmClient.isConfigured()).thenReturn(true);
+    when(llmClient.generateGroundedAnswer(anyString(), anyString()))
+        .thenReturn(Optional.of("ಕಳೆದ 7 ದಿನಗಳಲ್ಲಿ 1 ವ್ಯವಹಾರ ವಿಫಲವಾಗಿದೆ (₹14500.00)."));
+    AssistantResponse llmKannada = assistantService.ask(
+        mid, "How many transactions failed this week?", List.of(), "kn");
+    assertThat(llmKannada.mode()).isEqualTo("LLM_GROUNDED");
+
+    ArgumentCaptor<String> systemPromptCaptor = ArgumentCaptor.forClass(String.class);
+    verify(llmClient).generateGroundedAnswer(systemPromptCaptor.capture(), anyString());
+    assertThat(systemPromptCaptor.getValue()).contains("Kannada");
+  }
+
+  @Test
+  void redactsPiiFromContextSentToExternalLlmWhileKeepingCommercialMerchants() {
+    when(llmClient.isConfigured()).thenReturn(true);
+    when(llmClient.generateGroundedAnswer(anyString(), anyString()))
+        .thenReturn(Optional.of("Dominos Pizza spend was ₹450.00."));
+
+    String mid = "USER_pii_test";
+    LocalDateTime txTime = LocalDateTime.of(2026, 11, 20, 14, 0);
+    List<Transaction> rows = List.of(
+        new Transaction(mid, "TX-1", "priya@okicici", "UPI", "GPAY_SENT",
+            new BigDecimal("500.00"), BigDecimal.ZERO, new BigDecimal("500.00"),
+            "SUCCESS", null, "SETTLED", "B-1", txTime, txTime),
+        new Transaction(mid, "TX-2", "rahul.sharma@example.com", "UPI", "GPAY_RECEIVED",
+            new BigDecimal("1200.00"), BigDecimal.ZERO, new BigDecimal("1200.00"),
+            "SUCCESS", null, "SETTLED", "B-2", txTime.minusHours(1), txTime),
+        new Transaction(mid, "TX-3", "+91 98765 43210", "UPI", "GPAY_SENT",
+            new BigDecimal("300.00"), BigDecimal.ZERO, new BigDecimal("300.00"),
+            "SUCCESS", null, "SETTLED", "B-3", txTime.minusHours(2), txTime),
+        new Transaction(mid, "TX-4", "Shazia Parkar", "UPI", "GPAY_RECEIVED",
+            new BigDecimal("2500.00"), BigDecimal.ZERO, new BigDecimal("2500.00"),
+            "SUCCESS", null, "SETTLED", "B-4", txTime.minusHours(3), txTime),
+        new Transaction(mid, "TX-5", "Dominos Pizza", "UPI", "GPAY_SENT",
+            new BigDecimal("450.00"), BigDecimal.ZERO, new BigDecimal("450.00"),
+            "SUCCESS", null, "SETTLED", "B-5", txTime.minusHours(4), txTime)
+    );
+
+    when(repository.findByMerchantIdOrderByTransactionTimeDesc(mid)).thenReturn(rows);
+    when(repository.findByMerchantIdAndStatusIgnoreCaseOrderByTransactionTimeDesc(mid, "SUCCESS"))
+        .thenReturn(rows);
+    when(repository.countByMerchantId(mid)).thenReturn(5L);
+    when(repository.countByMerchantIdAndStatusIgnoreCase(mid, "SUCCESS")).thenReturn(5L);
+    when(repository.countByMerchantIdAndStatusIgnoreCase(mid, "FAILED")).thenReturn(0L);
+    when(repository.sumAmountByMerchantAndStatus(mid, "SUCCESS"))
+        .thenReturn(new BigDecimal("4950.00"));
+    when(repository.summarizeSuccessfulByMerchantAndPaymentMethod(mid))
+        .thenReturn(List.<Object[]>of(new Object[]{"UPI", new BigDecimal("4950.00"), 5L}));
+    when(repository.sumAmountByMerchantStatusAndTimeRange(eq(mid), eq("SUCCESS"), any(), any()))
+        .thenReturn(BigDecimal.ZERO);
+    when(repository.countByMerchantStatusAndTimeRange(eq(mid), anyString(), any(), any()))
+        .thenReturn(0L);
+
+    AssistantResponse res = assistantService.ask(mid, "Summarize my spending");
+    assertThat(res.mode()).isEqualTo("LLM_GROUNDED");
+
+    ArgumentCaptor<String> userPromptCaptor = ArgumentCaptor.forClass(String.class);
+    verify(llmClient).generateGroundedAnswer(anyString(), userPromptCaptor.capture());
+    String sentJson = userPromptCaptor.getValue();
+
+    assertThat(sentJson)
+        .doesNotContain("priya@okicici")
+        .doesNotContain("rahul.sharma@example.com")
+        .doesNotContain("98765 43210")
+        .doesNotContain("Shazia Parkar")
+        .contains("Contact-1")
+        .contains("Dominos Pizza");
+  }
+
+  @Test
+  void blocksUnsafeSurchargeOrBillSplittingLlmReplyAndFallsBackToDeterministic() {
+    stubDemoMerchantDataset();
+    when(llmClient.isConfigured()).thenReturn(true);
+    when(llmClient.generateGroundedAnswer(anyString(), anyString()))
+        .thenReturn(Optional.of(
+            "You should charge a surcharge of 1% to customer or split the bill under ₹2000."));
+
+    AssistantResponse res = assistantService.ask("How many transactions failed this week?");
+    assertThat(res.mode()).isEqualTo("DETERMINISTIC_VERIFIED");
+    assertThat(res.answer())
+        .doesNotContain("surcharge")
+        .doesNotContain("split the bill")
+        .contains("1 transactions failed");
+  }
+
+  @Test
+  void gatesExternalLlmCallsBehindActiveDpdpConsent() {
+    stubDemoMerchantDataset();
+    MerchantConsentRepository consentRepo = mock(MerchantConsentRepository.class);
+    ConsentService consentService = new ConsentService(
+        consentRepo,
+        mock(MerchantUserRepository.class),
+        repository,
+        mock(CopilotRecommendationRepository.class));
+    AssistantService gatedAssistant = new AssistantService(
+        repository,
+        new MerchantService(repository),
+        new AnalyticsService(repository),
+        new ReconciliationService(repository),
+        llmClient,
+        new ObjectMapper().findAndRegisterModules(),
+        consentService
+    );
+
+    String mid = Transaction.DEFAULT_DEMO_MERCHANT_ID;
+    when(llmClient.isConfigured()).thenReturn(true);
+    when(consentRepo.findByOwnerSub("USER-NO-CONSENT")).thenReturn(Optional.empty());
+
+    AssistantResponse unconsented = gatedAssistant.ask(
+        mid, "USER-NO-CONSENT", "How much money did I receive today?", List.of(), "en");
+    assertThat(unconsented.mode()).isEqualTo("DETERMINISTIC_VERIFIED");
+    verify(llmClient, never()).generateGroundedAnswer(anyString(), anyString());
+
+    AssistantResponse anonymous = gatedAssistant.ask(
+        mid, null, "How much money did I receive today?", List.of(), "en");
+    assertThat(anonymous.mode()).isEqualTo("DETERMINISTIC_VERIFIED");
+    verify(llmClient, never()).generateGroundedAnswer(anyString(), anyString());
+
+    LocalDateTime now = LocalDateTime.now();
+    when(consentRepo.findByOwnerSub("USER-WITH-CONSENT"))
+        .thenReturn(Optional.of(new MerchantConsent(
+            "USER-WITH-CONSENT", MerchantConsent.CURRENT_VERSION, true, true, true, now)));
+    when(llmClient.generateGroundedAnswer(anyString(), anyString()))
+        .thenReturn(Optional.of("You received ₹14500.00 today."));
+    AssistantResponse consented = gatedAssistant.ask(
+        mid, "USER-WITH-CONSENT", "How much money did I receive today?", List.of(), "en");
+    assertThat(consented.mode()).isEqualTo("LLM_GROUNDED");
+    verify(llmClient).generateGroundedAnswer(anyString(), anyString());
   }
 }

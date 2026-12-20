@@ -104,16 +104,42 @@ public final class ComplianceGuardrail {
     }
   }
 
+  /**
+   * Non-throwing compliance check for free-form AI assistant replies, blocking blank replies,
+   * RBI/NPCI zero-surcharge or bill-splitting violations, and unsupported cash claims.
+   */
+  public static boolean isSafeAssistantOutput(String text, boolean cashEvidencePresent) {
+    if (text == null || text.isBlank()) {
+      return false;
+    }
+    if (containsForbiddenPrescriptivePattern(text)) {
+      return false;
+    }
+    try {
+      assertNoUnsupportedCashClaim(text, cashEvidencePresent);
+      return true;
+    } catch (IllegalStateException ex) {
+      return false;
+    }
+  }
+
   private static void checkField(String fieldName, String value) {
     if (value == null || value.isBlank()) {
       throw new IllegalStateException("AI response missing required field: " + fieldName);
     }
+    if (containsForbiddenPrescriptivePattern(value)) {
+      throw new IllegalStateException(
+          "Compliance guardrail rejected AI recommendation violating RBI/NPCI zero-surcharge & non-splitting policy.");
+    }
+  }
+
+  private static boolean containsForbiddenPrescriptivePattern(String value) {
     String normalized = value.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
     for (Pattern forbidden : FORBIDDEN_PRESCRIPTIVE_PATTERNS) {
       if (forbidden.matcher(normalized).find()) {
-        throw new IllegalStateException(
-            "Compliance guardrail rejected AI recommendation violating RBI/NPCI zero-surcharge & non-splitting policy.");
+        return true;
       }
     }
+    return false;
   }
 }

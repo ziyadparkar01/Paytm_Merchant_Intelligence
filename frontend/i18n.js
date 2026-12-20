@@ -61,6 +61,7 @@
       simulate_mdr_btn: "MDR ಸಿಮ್ಯುಲೇಟ್ ಮಾಡಿ",
     },
   };
+  I18N_DICT.hinglish = { ...I18N_DICT.en };
 
   function getTranslation(lang, key) {
     const pack = I18N_DICT[lang] || I18N_DICT.en;

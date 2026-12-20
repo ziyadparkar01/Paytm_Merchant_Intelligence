@@ -198,8 +198,8 @@ public class MerchantGrowthDecisionEngine {
       options = List.of(new ProductFitOption(recommendedAction, plan.actionTitle(), false, true,
           plan.actionRationale(), bundle.comparison().alternatives().get(0).priorityScore()));
       trace.add("3. " + selectedOpp + " -> " + recommendedAction + ". " + productFit);
-    } else if (!prediction.anomalous()
-        && prediction.opportunityConfidence() < 0.40
+    } else if ((MerchantIntelligenceEngine.CAT_STABLE.equals(plan.recommendationCategory())
+            || (!prediction.anomalous() && prediction.opportunityConfidence() < 0.40))
         && successRate >= 0.94
         && (mix.paytmPaymentSharePct() == null || mix.paytmPaymentSharePct() >= 65.0)) {
       selectedOpp = "NO_ACTION_REQUIRED";
@@ -210,8 +210,11 @@ public class MerchantGrowthDecisionEngine {
       paytmBenefit = "Preserves existing healthy margin without unnecessary MDR discounting.";
       costsAndRisks = "Zero discount erosion risk.";
       nextAction = "Continue periodic weekly reviews.";
+      String reason = prediction.opportunityConfidence() < 0.40
+          ? "(<0.40)"
+          : "(category=" + plan.recommendationCategory() + ")";
       trace.add("3. Tribuo classScore=" + String.format(Locale.ROOT, "%.2f", prediction.opportunityConfidence())
-          + " (<0.40) and healthy acceptance -> NO_ACTION_REQUIRED.");
+          + " " + reason + " and healthy acceptance -> NO_ACTION_REQUIRED.");
     } else {
       options = rankProductOptions(features, prediction, mix);
       ProductFitOption topOption = options.stream().filter(ProductFitOption::eligible).findFirst().orElseThrow();
@@ -230,6 +233,8 @@ public class MerchantGrowthDecisionEngine {
     }
 
     ComplianceGuardrail.assertNoUnsupportedCashClaim(rationale, ledger.cashEvidence());
+    ComplianceGuardrail.assertNoUnsupportedCashClaim(merchantBenefit, ledger.cashEvidence());
+    ComplianceGuardrail.assertNoUnsupportedCashClaim(nextAction, ledger.cashEvidence());
 
     return new GrowthDecisionResult(
         merchantId,

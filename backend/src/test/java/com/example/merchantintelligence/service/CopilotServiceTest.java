@@ -3,9 +3,12 @@ package com.example.merchantintelligence.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.example.merchantintelligence.dto.CopilotRecommendationResponse;
+import com.example.merchantintelligence.dto.CopilotStatusResponse;
 import com.example.merchantintelligence.exception.AiCoreUnavailableException;
 import com.example.merchantintelligence.ml.MerchantFeatureExtractor;
 import com.example.merchantintelligence.ml.MlModelRegistry;
@@ -259,5 +262,32 @@ class CopilotServiceTest {
         "Avoids MDR"
     )).isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("RBI/NPCI");
+  }
+
+  @Test
+  void getStatusDoesNotRunMlPredictionBeforeDpdpConsentIsGranted() {
+    MerchantUser user = new MerchantUser(
+        SUB, "shop@example.com", "Shop Owner", null, "Electronics Shop", "GOOGLE",
+        LocalDateTime.now(), LocalDateTime.now());
+    user.switchActiveMerchant(MID, "Electronics Shop");
+
+    when(userRepo.findByGoogleSub(SUB)).thenReturn(Optional.of(user));
+    when(txRepo.findByMerchantIdOrderByTransactionTimeDesc(MID)).thenReturn(sampleHighTicketElectronicsLedger());
+    when(consentRepo.findByOwnerSub(SUB)).thenReturn(Optional.empty());
+    when(missingRegistry.isReady()).thenReturn(true);
+    when(missingRegistry.getStatus()).thenReturn(MlModelRegistry.RegistryStatus.READY);
+    when(missingRegistry.getManifest()).thenReturn(Optional.empty());
+
+    CopilotService gatedCopilot = new CopilotService(
+        txRepo, userRepo, recRepo, consentService,
+        new MerchantFeatureExtractor(), missingRegistry, new ObjectMapper());
+
+    CopilotStatusResponse status = gatedCopilot.getStatus(SUB);
+
+    assertThat(status.consentGranted()).isFalse();
+    assertThat(status.aiCoreConfigured()).isTrue();
+    assertThat(status.dataQuality()).isNotNull();
+    assertThat(status.historicalComparison()).isNotNull();
+    verify(missingRegistry, never()).predict(any());
   }
 }
