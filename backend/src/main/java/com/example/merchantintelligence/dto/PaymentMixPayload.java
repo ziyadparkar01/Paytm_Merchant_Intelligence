@@ -75,6 +75,20 @@ public final class PaymentMixPayload {
       BigDecimal thresholdInr, FailureGroup capture, FailureGroup hold, FailureGroup unclassified,
       long failedCount, BigDecimal failedAmountInr, boolean synthetic) {}
 
+  /**
+   * Observed direction of identifiable Paytm share between earlier and recent receipts in a single
+   * uploaded statement. This is a ledger observation, not a forecast, and cannot prove cash switching
+   * or attribute any change to an intervention.
+   */
+  public record ShareTrend(
+      String status,
+      Double earlierSharePct,
+      Double recentSharePct,
+      Double changePp,
+      String comparisonPeriod,
+      String evidenceSummary,
+      String disclosure) {}
+
   public record PaymentMixReport(
       String merchantId,
       long totalVolumeCount,
@@ -100,7 +114,8 @@ public final class PaymentMixPayload {
       List<String> dataQualityNotes,
       String calculationVersion,
       LocalDateTime analyzedAt,
-      CaptureHold captureHold
+      CaptureHold captureHold,
+      ShareTrend shareTrend
   ) {
     public PaymentMixReport(
         String merchantId,
@@ -130,7 +145,7 @@ public final class PaymentMixPayload {
           providerValueCoveragePct, providerCountCoveragePct, paytmPaymentSharePct,
           paytmShareExplanation, paytmCountSharePct, otherProviderSharePct, unknownProviderSharePct,
           paymentMethods, providers, List.of(), List.of(), alerts, dataQualityNotes,
-          calculationVersion, analyzedAt, null);
+          calculationVersion, analyzedAt, null, null);
     }
   }
 

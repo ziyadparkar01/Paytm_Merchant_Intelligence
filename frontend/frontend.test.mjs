@@ -674,6 +674,32 @@ test("capture and hold keeps unknown failures separate and clears stale results"
   assert.ok(elements.get("captureHoldCard").classList.contains("hidden"));
 });
 
+test("hold signal surfaces observed Paytm share trend with disclosure", () => {
+  const { sandbox, elements } = makeDomHarness();
+  const empty = { count: 0, flowCounts: {}, bankTimeouts: 0, upiLimits: 0 };
+  const split = {
+    synthetic: true, thresholdInr: 2000, failedCount: 1, failedAmountInr: 5000,
+    capture: { ...empty, count: 1, amountInr: 5000, bankTimeouts: 1, flowCounts: {QR: 1} },
+    hold: empty, unclassified: empty
+  };
+  sandbox.renderPaymentMixCard({
+    captureHold: split,
+    totalVolumeCount: 2,
+    shareTrend: {
+      status: "DECLINING", earlierSharePct: 100, recentSharePct: 40, changePp: -60,
+      comparisonPeriod: "2026-09-01..2026-09-02 vs 2026-09-03..2026-09-04",
+      evidenceSummary: "Identifiable Paytm share moved from 100.00% to 40.00% (-60.00 pp).",
+      disclosure: "Observed within this uploaded statement only. Not a forecast, not proof of cash switching, and not evidence that any intervention caused the change."
+    }
+  });
+  const html = elements.get("captureHoldBody").innerHTML;
+  assert.match(html, /HOLD SIGNAL/);
+  assert.match(html, /DECLINING/);
+  assert.match(html, /100.00% → 40.00%/);
+  assert.match(html, /-60.00 pp/);
+  assert.match(html, /Not a forecast/);
+});
+
 test("holds prevent approval and nested reconciliation balances stay consistent", () => {
   const { sandbox, elements } = makeDomHarness();
   sandbox.renderActionReviewCard({status: "PENDING_APPROVAL", reliabilityStatus: "UNSUPPORTED_PROFILE"});

@@ -5,6 +5,7 @@ import com.example.merchantintelligence.dto.PaymentMixPayload.PaymentMethodStat;
 import com.example.merchantintelligence.dto.PaymentMixPayload.PaymentMixAlert;
 import com.example.merchantintelligence.dto.PaymentMixPayload.PaymentMixReport;
 import com.example.merchantintelligence.dto.PaymentMixPayload.ProviderStat;
+import com.example.merchantintelligence.dto.PaymentMixPayload.ShareTrend;
 import com.example.merchantintelligence.model.MerchantUser;
 import com.example.merchantintelligence.model.PaymentFlow;
 import com.example.merchantintelligence.model.PaymentProvider;
@@ -40,6 +41,9 @@ public class PaymentMixAnalyticsService {
   public static final int MIN_TXNS_FOR_PROVIDER_SUCCESS_RATE = 3;
   private static final double SHIFT_THRESHOLD_PP = 5.0;
   private static final BigDecimal HUNDRED = new BigDecimal("100");
+  private static final String SHARE_TREND_DISCLOSURE =
+      "Observed within this uploaded statement only. Not a forecast, not proof of cash switching, "
+          + "and not evidence that any intervention caused the change.";
 
   private final TransactionRepository txRepo;
   private final MerchantUserRepository userRepo;
@@ -232,7 +236,8 @@ public class PaymentMixAnalyticsService {
         dataQualityNotes,
         "6.0.0",
         LocalDateTime.now(),
-        CaptureHoldAnalysis.summarize(collections));
+        CaptureHoldAnalysis.summarize(collections),
+        buildShareTrend(collections));
   }
 
   private List<PaymentFlowStat> buildFlowStats(
@@ -467,6 +472,48 @@ public class PaymentMixAnalyticsService {
     }
 
     return alerts;
+  }
+
+  /**
+   * First-class Hold signal: the observed direction of identifiable Paytm share between the earlier
+   * and recent halves of one uploaded statement. Deliberately conservative — withheld unless each
+   * half has enough dated receipts and explicit provider coverage.
+   */
+  private ShareTrend buildShareTrend(List<Transaction> collections) {
+    List<Transaction> timed = collections.stream()
+        .filter(t -> t.getTransactionTime() != null)
+        .sorted(Comparator.comparing(Transaction::getTransactionTime)
+            .thenComparing(t -> t.getReferenceId() == null ? "" : t.getReferenceId()))
+        .toList();
+    int minimum = MIN_TXNS_PER_HALF_FOR_ALERTS * 2;
+    if (timed.size() < minimum) {
+      return insufficientShareTrend("At least " + minimum
+          + " dated receipts are required to compare Paytm share across the statement.");
+    }
+    int mid = timed.size() / 2;
+    List<Transaction> earlier = timed.subList(0, mid);
+    List<Transaction> recent = timed.subList(mid, timed.size());
+    HalfSummary before = summarizeHalf(earlier);
+    HalfSummary after = summarizeHalf(recent);
+    if (before.coveragePct < MIN_PROVIDER_COVERAGE_FOR_ALERTS_PCT
+        || after.coveragePct < MIN_PROVIDER_COVERAGE_FOR_ALERTS_PCT
+        || before.paytmSharePct() == null || after.paytmSharePct() == null) {
+      return insufficientShareTrend("Explicit provider coverage is below "
+          + MIN_PROVIDER_COVERAGE_FOR_ALERTS_PCT + "% in one or both halves of the statement.");
+    }
+    double changePp = round2(after.paytmSharePct() - before.paytmSharePct());
+    String status = changePp <= -SHIFT_THRESHOLD_PP ? "DECLINING"
+        : changePp >= SHIFT_THRESHOLD_PP ? "IMPROVING" : "STABLE";
+    String evidence = String.format(
+        Locale.ROOT,
+        "Identifiable Paytm share moved from %.2f%% to %.2f%% (%+.2f pp) across %d earlier and %d recent receipts.",
+        before.paytmSharePct(), after.paytmSharePct(), changePp, earlier.size(), recent.size());
+    return new ShareTrend(status, before.paytmSharePct(), after.paytmSharePct(), changePp,
+        buildComparisonPeriodLabel(earlier, recent), evidence, SHARE_TREND_DISCLOSURE);
+  }
+
+  private static ShareTrend insufficientShareTrend(String reason) {
+    return new ShareTrend("INSUFFICIENT_DATA", null, null, null, reason, reason, SHARE_TREND_DISCLOSURE);
   }
 
   private HalfSummary summarizeHalf(List<Transaction> txns) {

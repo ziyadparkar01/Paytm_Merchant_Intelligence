@@ -1,5 +1,6 @@
 package com.example.merchantintelligence.service;
 
+import com.example.merchantintelligence.dto.PaymentMixPayload.ShareTrend;
 import com.example.merchantintelligence.ml.MerchantFeatureExtractor;
 import com.example.merchantintelligence.ml.MerchantFeatures;
 import com.example.merchantintelligence.model.CopilotRecommendation;
@@ -113,7 +114,8 @@ public class WeeklyIntelligenceService {
       double unknownProviderSharePct,
       String summaryNote,
       List<MethodShareItem> methodBreakdown,
-      List<ProviderShareItem> providerDistribution
+      List<ProviderShareItem> providerDistribution,
+      ShareTrend shareTrend
   ) {
   }
 
@@ -354,7 +356,7 @@ public class WeeklyIntelligenceService {
       return new PaymentMixSummary(
           0.0, 0.0, 0.0, false, null, null, 100.0,
           "No transactions available to compute payment mix or Paytm provider share.",
-          List.of(), List.of());
+          List.of(), List.of(), null);
     }
 
     var mix = paymentMixService.analyzeTransactions(mid, collections);
@@ -371,7 +373,7 @@ public class WeeklyIntelligenceService {
         round2(f.upiCountShare() * 100.0), round2(knownNonUpi * 100.0 / total),
         mix.providerValueCoveragePct(), mix.paytmPaymentSharePct() != null,
         mix.paytmPaymentSharePct(), mix.otherProviderSharePct(), mix.unknownProviderSharePct(),
-        mix.paytmShareExplanation(), methods, providers);
+        mix.paytmShareExplanation(), methods, providers, mix.shareTrend());
   }
 
   private FailureAndSettlementSummary buildFailuresAndSettlements(

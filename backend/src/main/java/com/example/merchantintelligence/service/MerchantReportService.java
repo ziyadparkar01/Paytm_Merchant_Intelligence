@@ -295,6 +295,15 @@ public class MerchantReportService {
         }
       }
 
+      if (mix.shareTrend() != null) {
+        var trend = mix.shareTrend();
+        pdf.ensureSpace(46f);
+        pdf.paragraph("Hold Signal - observed Paytm share trend: " + safeAscii(trend.status())
+            + (trend.changePp() == null ? "" : String.format(Locale.ROOT, " (%+.2f pp)", trend.changePp()))
+            + ". " + safeAscii(trend.evidenceSummary()), TEXT_DARK);
+        pdf.paragraph(safeAscii(trend.disclosure()), TEXT_MUTED);
+      }
+
       // Payment-Flow Intelligence (independent from Method and Provider)
       pdf.ensureSpace(85f);
       pdf.sectionHeading("Payment flows across all receipt amounts");

@@ -197,6 +197,31 @@ class PaymentMixAndCommercialTest {
   }
 
   @Test
+  void shareTrendSignalsObservedPaytmShareDeclineAndWithholdsWhenInsufficient() {
+    LocalDateTime base = LocalDateTime.of(2026, 9, 1, 9, 0);
+    List<Transaction> declining = new ArrayList<>();
+    for (int i = 0; i < 5; i++) {
+      declining.add(tx("T-E" + i, "Cust E" + i, "UPI", "PAYTM_QR", "1000.00",
+          "SUCCESS", "PAYTM", base.plusDays(i)));
+      declining.add(tx("T-R" + i, "Cust R" + i, "UPI", "PHONEPE", "1000.00",
+          "SUCCESS", "OTHER_UPI_PROVIDER", base.plusDays(10 + i)));
+    }
+    var trend = paymentMixService.analyzeTransactions("USER_pm_test", declining).shareTrend();
+    assertThat(trend.status()).isEqualTo("DECLINING");
+    assertThat(trend.earlierSharePct()).isEqualTo(100.0);
+    assertThat(trend.recentSharePct()).isEqualTo(0.0);
+    assertThat(trend.changePp()).isEqualTo(-100.0);
+    assertThat(trend.evidenceSummary()).contains("5 earlier and 5 recent receipts");
+    assertThat(trend.disclosure()).contains("Not a forecast", "not proof of cash switching");
+
+    List<Transaction> tooShort = List.of(
+        tx("S-1", "C1", "UPI", "PAYTM_QR", "1000.00", "SUCCESS", "PAYTM", base),
+        tx("S-2", "C2", "UPI", "PHONEPE", "1000.00", "SUCCESS", "OTHER_UPI_PROVIDER", base.plusHours(1)));
+    assertThat(paymentMixService.analyzeTransactions("USER_pm_test", tooShort).shareTrend().status())
+        .isEqualTo("INSUFFICIENT_DATA");
+  }
+
+  @Test
   void opportunityScoringClassifiesInsufficientAndCommercialOpportunitiesWithoutSwitchClaims() {
     LocalDateTime base = LocalDateTime.of(2026, 8, 10, 10, 0);
 

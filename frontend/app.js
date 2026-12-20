@@ -3020,6 +3020,19 @@ function renderCaptureHold(report) {
       <div class="mix-causes">${causes}</div></article>`;
   };
   const decline = report.alerts?.find(a => a.alertKey === "DECLINING_PAYTM_SHARE");
+  const trend = report.shareTrend;
+  const trendClass = trend?.status === "DECLINING" ? "badge-failed"
+    : trend?.status === "IMPROVING" ? "badge-success" : "badge-neutral";
+  const trendHtml = !trend ? ""
+    : trend.status === "INSUFFICIENT_DATA"
+      ? `<p class="muted">Hold signal withheld: ${escapeHtml(trend.evidenceSummary)}</p>`
+      : `<div class="copilot-metrics" style="margin-top:10px;">
+           <div><small>HOLD SIGNAL · OBSERVED SHARE TREND</small><strong class="badge ${trendClass}">${escapeHtml(trend.status)}</strong></div>
+           <div><small>Earlier → Recent</small><strong>${Number(trend.earlierSharePct).toFixed(2)}% → ${Number(trend.recentSharePct).toFixed(2)}%</strong></div>
+           <div><small>Change</small><strong>${Number(trend.changePp) >= 0 ? "+" : ""}${Number(trend.changePp).toFixed(2)} pp</strong></div>
+         </div>
+         <p>${escapeHtml(trend.evidenceSummary)}</p>
+         <small>${escapeHtml(trend.disclosure)}</small>`;
   const split = [
     data.capture.count && group(data.capture, "Capture · Other providers", "capture"),
     data.hold.count && group(data.hold, "Hold · Paytm", "hold"),
@@ -3029,6 +3042,7 @@ function renderCaptureHold(report) {
     <p>${origin}<b>${Number(data.failedCount)} failed attempts</b> above ${threshold} totalling <b>${fmtInrOrNa(data.failedAmountInr)}</b> across all receipt methods.</p>
     <div class="mix-review-grid">${split}</div>
     ${decline ? `<p>${escapeHtml(decline.evidenceSummary)}</p>` : ""}
+    ${trendHtml}
     <small>Failed attempts can include retries. They do not establish lost sales, cash switching or recoverable revenue.</small>`;
 }
 
