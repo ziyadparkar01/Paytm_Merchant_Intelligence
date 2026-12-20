@@ -117,7 +117,7 @@ class Phase6IntegrationAndDecisionTest {
         .hasMessageContaining("INSUFFICIENT_MODEL");
 
     // 1. High-ticket failure demo CSV produces genuine Tribuo-assisted growth decision trace
-    byte[] htfBytes = Files.readAllBytes(Paths.get("../demo-data/merchants/high_ticket_failure.csv"));
+    byte[] htfBytes = Files.readAllBytes(Paths.get("src/test/resources/fixtures/merchants/high_ticket_failure.csv"));
     var htfParsed = csvImportService.parseCsvDetailed("SYNTH_HTF", new ByteArrayInputStream(htfBytes));
     assertThat(htfParsed.rejectedCount()).isZero();
     assertThat(htfParsed.transactions()).hasSize(48);
@@ -156,7 +156,7 @@ class Phase6IntegrationAndDecisionTest {
     MerchantGrowthDecisionEngine healthyEngine = new MerchantGrowthDecisionEngine(
         featureExtractor, healthyStubRegistry, paymentMixService, opportunityService,
         rateCardRepo, txRepo, userRepo, consentService);
-    byte[] noActBytes = Files.readAllBytes(Paths.get("../demo-data/merchants/no_action_required.csv"));
+    byte[] noActBytes = Files.readAllBytes(Paths.get("src/test/resources/fixtures/merchants/no_action_required.csv"));
     var noActParsed = csvImportService.parseCsvDetailed("SYNTH_NOACT", new ByteArrayInputStream(noActBytes));
     GrowthDecisionResult healthyDecision = healthyEngine.evaluate(null, "SYNTH_NOACT", noActParsed.transactions());
     assertThat(healthyDecision.selectedOpportunity()).isEqualTo("NO_ACTION_REQUIRED");
@@ -172,7 +172,7 @@ class Phase6IntegrationAndDecisionTest {
     assertThat(kiranaDecision.selectedOpportunity()).isEqualTo("NO_ACTION_REQUIRED");
     assertThat(kiranaDecision.recommendedAction()).isEqualTo("NO_ACTION_REQUIRED");
 
-    byte[] hhpBytes = Files.readAllBytes(Paths.get("../demo-data/merchants/healthy_high_paytm.csv"));
+    byte[] hhpBytes = Files.readAllBytes(Paths.get("src/test/resources/fixtures/merchants/healthy_high_paytm.csv"));
     var hhpParsed = csvImportService.parseCsvDetailed("SYNTH_HHP", new ByteArrayInputStream(hhpBytes));
     assertThat(hhpParsed.rejectedCount()).isZero();
     GrowthDecisionResult hhpDecision = decisionEngine.evaluate(null, "SYNTH_HHP", hhpParsed.transactions());
@@ -182,7 +182,7 @@ class Phase6IntegrationAndDecisionTest {
 
   @Test
   void separatesPaymentMethodProviderAndPaymentFlowIndependently() throws Exception {
-    byte[] cardBytes = Files.readAllBytes(Paths.get("../demo-data/merchants/card_opportunity.csv"));
+    byte[] cardBytes = Files.readAllBytes(Paths.get("src/test/resources/fixtures/merchants/card_opportunity.csv"));
     var parsed = csvImportService.parseCsvDetailed("SYNTH_CARD", new ByteArrayInputStream(cardBytes));
     assertThat(parsed.rejectedCount()).isZero();
 
@@ -196,7 +196,7 @@ class Phase6IntegrationAndDecisionTest {
     assertThat(report.providerValueCoveragePct()).isEqualTo(100.0);
 
     // Unknown flow & provider rows stay UNKNOWN and are never inferred from UPI
-    byte[] unkBytes = Files.readAllBytes(Paths.get("../demo-data/merchants/unknown_provider.csv"));
+    byte[] unkBytes = Files.readAllBytes(Paths.get("src/test/resources/fixtures/merchants/unknown_provider.csv"));
     var unkParsed = csvImportService.parseCsvDetailed("SYNTH_UNK", new ByteArrayInputStream(unkBytes));
     PaymentMixReport unkReport = paymentMixService.analyzeTransactions("SYNTH_UNK", unkParsed.transactions());
     assertThat(unkReport.paymentFlows()).extracting(f -> f.paymentFlow()).contains(PaymentFlow.UNKNOWN.name());
@@ -211,7 +211,7 @@ class Phase6IntegrationAndDecisionTest {
     userRepo.save(new MerchantUser(sub, sub + "@example.com", "Merchant User", null, "Test Shop", "GOOGLE", now, now));
     consentService.grantConsent(sub, new ConsentRequest(true, true, true));
 
-    byte[] csvBytes = Files.readAllBytes(Paths.get("../demo-data/commercial/mdr_illustrative_rate_card.csv"));
+    byte[] csvBytes = Files.readAllBytes(Paths.get("src/test/resources/fixtures/commercial/mdr_illustrative_rate_card.csv"));
     MockMultipartFile file = new MockMultipartFile(
         "file", "mdr_illustrative_rate_card.csv", "text/csv", csvBytes);
     var res = mdrRateCardImportService.importCsv(sub, file);
@@ -248,7 +248,7 @@ class Phase6IntegrationAndDecisionTest {
     userRepo.save(stdUser);
     consentService.grantConsent(userSub, new ConsentRequest(true, true, true));
 
-    byte[] hhpBytes = Files.readAllBytes(Paths.get("../demo-data/merchants/healthy_high_paytm.csv"));
+    byte[] hhpBytes = Files.readAllBytes(Paths.get("src/test/resources/fixtures/merchants/healthy_high_paytm.csv"));
     var parsedReal = csvImportService.parseCsvDetailed("REAL_M_999", new ByteArrayInputStream(hhpBytes));
     txRepo.saveAll(parsedReal.transactions());
 
@@ -292,7 +292,7 @@ class Phase6IntegrationAndDecisionTest {
     userRepo.save(user);
     consentService.grantConsent(sub, new ConsentRequest(true, true, true));
 
-    byte[] csv = Files.readAllBytes(Paths.get("../demo-data/merchants/high_ticket_failure.csv"));
+    byte[] csv = Files.readAllBytes(Paths.get("src/test/resources/fixtures/merchants/high_ticket_failure.csv"));
     var parsed = csvImportService.parseCsvDetailed(mid, new ByteArrayInputStream(csv));
     txRepo.saveAll(parsed.transactions().subList(0, 3));
 
@@ -311,7 +311,10 @@ class Phase6IntegrationAndDecisionTest {
 
   @Test
   void validatesEveryDemoCsvFileParsesWithZeroRejectionsAndNoCustomerPii() throws Exception {
-    for (String folder : List.of("../demo-data/merchants", "../demo-data/interventions")) {
+    for (String folder : List.of(
+        "../demo-data/merchants",
+        "src/test/resources/fixtures/merchants",
+        "src/test/resources/fixtures/interventions")) {
       Path dir = Paths.get(folder);
       assertThat(Files.exists(dir)).isTrue();
       try (Stream<Path> files = Files.walk(dir, 1)) {

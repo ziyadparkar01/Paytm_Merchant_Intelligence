@@ -91,7 +91,7 @@ class ImpactWorkflowAndControllerTest {
     intervention.markCompleted(LocalDateTime.parse("2026-12-18T20:52:18"), "Completed");
     interventionRepository.save(intervention);
     var historical = new MockMultipartFile("file", "historical.csv", "text/csv",
-        Files.readAllBytes(Path.of("../demo-data/interventions/improvement_after.csv")));
+        Files.readAllBytes(Path.of("src/test/resources/fixtures/interventions/improvement_after.csv")));
     mockMvc.perform(multipart(base + "/impact/upload").file(historical).header("Authorization", auth))
         .andExpect(status().isOk()).andExpect(jsonPath("$.insertedCount").value(30));
     mockMvc.perform(post(base + "/impact/measure").header("Authorization", auth))

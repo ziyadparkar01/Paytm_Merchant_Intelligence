@@ -308,11 +308,12 @@ class MlPipelineAndInferenceTest {
     if (!Files.exists(repoDemoDir)) {
       repoDemoDir = Path.of("demo-data");
     }
+    Path fixtureDir = Path.of("src/test/resources/fixtures");
 
     CsvImportService parser = new CsvImportService(null, null, null);
     List<Transaction> electronicsTxs;
     List<Transaction> kiranaTxs;
-    try (InputStream elStream = Files.newInputStream(repoDemoDir.resolve("paytm_electronics_at_risk.csv"));
+    try (InputStream elStream = Files.newInputStream(fixtureDir.resolve("paytm_electronics_at_risk.csv"));
          InputStream krStream = Files.newInputStream(repoDemoDir.resolve("paytm_kirana_exempt.csv"))) {
       electronicsTxs = parser.parseCsvDetailed("SYNTH_EL", elStream).transactions();
       kiranaTxs = parser.parseCsvDetailed("SYNTH_KR", krStream).transactions();
